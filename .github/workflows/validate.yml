@@ -1,0 +1,23 @@
+name: Frontend validation
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24.11.1'
+          cache: npm
+      - name: Select npm version
+        run: npm install --global npm@11.19.1
+      - name: Install, lint, and build
+        run: |
+          npm ci
+          npm run lint
+          npm run build
