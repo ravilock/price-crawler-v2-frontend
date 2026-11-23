@@ -19,18 +19,21 @@ export function useAppPath() {
     return () => window.removeEventListener('popstate', syncPath)
   }, [])
 
-  function navigate(event: MouseEvent<HTMLAnchorElement>) {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
-        event.ctrlKey || event.shiftKey || event.altKey) return
-
-    event.preventDefault()
-    const nextPath = event.currentTarget.pathname
+  function goTo(nextPath: string) {
     if (nextPath === pathname) return
     window.history.pushState(null, '', nextPath)
     setPathname(nextPath)
   }
 
-  return { pathname, navigate }
+  function navigate(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
+        event.ctrlKey || event.shiftKey || event.altKey) return
+
+    event.preventDefault()
+    goTo(event.currentTarget.pathname)
+  }
+
+  return { pathname, navigate, goTo }
 }
 
 export function ProfileNavigation({ roles, pathname, navigate }: {

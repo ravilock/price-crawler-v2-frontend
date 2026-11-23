@@ -1,5 +1,5 @@
 import Keycloak, { type KeycloakConfig } from 'keycloak-js'
-import { monitoringsPath } from './guards'
+import { isMonitoringRoute } from './guards'
 
 type Profile = {
   id: string
@@ -14,7 +14,7 @@ export type SessionState =
   | { kind: 'signed-out'; client: Keycloak; expired?: boolean }
   | { kind: 'loading-profile' }
   | { kind: 'profile-error'; client: Keycloak; retry: () => void }
-  | { kind: 'signed-in'; client: Keycloak; profile: Profile }
+  | { kind: 'signed-in'; client: Keycloak; profile: Profile; expire: () => void }
 
 const returnPathKey = 'price-crawler:return-path'
 
@@ -36,7 +36,7 @@ function initSession() {
     })
     const returnPath = window.sessionStorage.getItem(returnPathKey)
     window.sessionStorage.removeItem(returnPathKey)
-    if (client.authenticated && returnPath === monitoringsPath) {
+    if (client.authenticated && returnPath && isMonitoringRoute(returnPath)) {
       window.history.replaceState(null, '', returnPath)
       window.dispatchEvent(new PopStateEvent('popstate'))
     }
@@ -50,7 +50,7 @@ function callbackURL() {
 }
 
 export function hostedAction(client: Keycloak, action: 'login' | 'register' | 'logout', returnPath: string) {
-  if (action !== 'logout' && returnPath === monitoringsPath) {
+  if (action !== 'logout' && isMonitoringRoute(returnPath)) {
     window.sessionStorage.setItem(returnPathKey, returnPath)
   } else {
     window.sessionStorage.removeItem(returnPathKey)
@@ -78,10 +78,10 @@ export function watchSession(onState: (state: SessionState) => void) {
     if (!stopped) onState(state)
   }
 
-  async function loadProfile(session: Keycloak, token: string) {
+  async function loadProfile(session: Keycloak, token: string, foreground: boolean) {
     const request = new AbortController()
     profileRequest = request
-    setState({ kind: 'loading-profile' })
+    if (foreground) setState({ kind: 'loading-profile' })
     try {
       const response = await fetch('/api/v1/me', {
         headers: { Authorization: `Bearer ${token}` },
@@ -93,7 +93,7 @@ export function watchSession(onState: (state: SessionState) => void) {
       }
       if (!response.ok) throw new Error('Profile is unavailable')
       const profile: Profile = await response.json()
-      if (!request.signal.aborted) setState({ kind: 'signed-in', client: session, profile })
+      if (!request.signal.aborted) setState({ kind: 'signed-in', client: session, profile, expire })
     } catch {
       if (!request.signal.aborted) {
         setState({ kind: 'profile-error', client: session, retry: () => void refreshSession(true) })
@@ -118,7 +118,7 @@ export function watchSession(onState: (state: SessionState) => void) {
       if (!session.token) {
         expire()
       } else if (load || refreshed) {
-        await loadProfile(session, session.token)
+        await loadProfile(session, session.token, load)
       }
     } catch {
       expire()

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
-import { isMonitoringRoute, MonitoringGuard, monitoringsPath, ProfileNavigation, useAppPath } from './auth/guards'
+import { isMonitoringRoute, MonitoringGuard, ProfileNavigation, useAppPath } from './auth/guards'
+import { MonitoringPage } from './monitorings/MonitoringPage'
 import { hostedAction, watchSession, type SessionState } from './auth/session'
 
 export default function App() {
   const [session, setSession] = useState<SessionState>({ kind: 'starting' })
   const [actionPending, setActionPending] = useState(false)
   const [actionError, setActionError] = useState(false)
-  const { pathname, navigate } = useAppPath()
+  const { pathname, navigate, goTo } = useAppPath()
   const viewingMonitorings = isMonitoringRoute(pathname)
   useEffect(() => watchSession(setSession), [])
 
@@ -15,7 +16,7 @@ export default function App() {
     setActionPending(true)
     setActionError(false)
     try {
-      await hostedAction(session.client, action, viewingMonitorings ? monitoringsPath : '/')
+      await hostedAction(session.client, action, pathname)
     } catch {
       setActionError(true)
       setActionPending(false)
@@ -57,7 +58,8 @@ export default function App() {
           <ProfileNavigation roles={session.profile.roles} pathname={pathname} navigate={navigate} />
           {viewingMonitorings ? (
             <MonitoringGuard roles={session.profile.roles}>
-              <h2>Monitorings</h2>
+              <MonitoringPage key={pathname} pathname={pathname} client={session.client}
+                expire={session.expire} navigate={navigate} goTo={goTo} />
             </MonitoringGuard>
           ) : (
             <>

@@ -2,3 +2,10 @@ body { font-family: system-ui, sans-serif; margin: 3rem; color: #243047; }
 .actions { display: flex; gap: .75rem; }
 button { font: inherit; padding: .5rem .75rem; }
 nav { display: flex; gap: .75rem; }
+.monitorings { margin-block: 1.5rem; }
+.monitorings form { display: grid; gap: .75rem; justify-items: start; }
+.monitorings select { font: inherit; max-width: 100%; padding: .5rem; }
+.monitoring-list { list-style: none; padding: 0; }
+.monitoring-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; padding-block: .375rem; }
+.monitorings dl { display: grid; grid-template-columns: max-content 1fr; gap: .5rem .75rem; }
+.monitorings dd { margin: 0; }
