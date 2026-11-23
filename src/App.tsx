@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
+import { isMonitoringRoute, MonitoringGuard, monitoringsPath, ProfileNavigation, useAppPath } from './auth/guards'
 import { hostedAction, watchSession, type SessionState } from './auth/session'
 
 export default function App() {
   const [session, setSession] = useState<SessionState>({ kind: 'starting' })
   const [actionPending, setActionPending] = useState(false)
   const [actionError, setActionError] = useState(false)
+  const { pathname, navigate } = useAppPath()
+  const viewingMonitorings = isMonitoringRoute(pathname)
   useEffect(() => watchSession(setSession), [])
 
   async function openHostedPage(action: 'login' | 'register' | 'logout') {
@@ -12,7 +15,7 @@ export default function App() {
     setActionPending(true)
     setActionError(false)
     try {
-      await hostedAction(session.client, action)
+      await hostedAction(session.client, action, viewingMonitorings ? monitoringsPath : '/')
     } catch {
       setActionError(true)
       setActionPending(false)
@@ -31,6 +34,7 @@ export default function App() {
       )}
       {session.kind === 'signed-out' && (
         <>
+          {viewingMonitorings && <p>Sign in to access monitorings.</p>}
           {session.expired && <p role="status">Your session ended. Sign in again to continue.</p>}
           <div className="actions">
             <button disabled={actionPending} onClick={() => void openHostedPage('login')}>Sign in</button>
@@ -50,9 +54,18 @@ export default function App() {
       )}
       {session.kind === 'signed-in' && (
         <>
-          <h2>{session.profile.name}</h2>
-          <p>{session.profile.email}</p>
-          <p>Roles: {session.profile.roles.join(', ')}</p>
+          <ProfileNavigation roles={session.profile.roles} pathname={pathname} navigate={navigate} />
+          {viewingMonitorings ? (
+            <MonitoringGuard roles={session.profile.roles}>
+              <h2>Monitorings</h2>
+            </MonitoringGuard>
+          ) : (
+            <>
+              <h2>{session.profile.name}</h2>
+              <p>{session.profile.email}</p>
+              <p>Roles: {session.profile.roles.join(', ')}</p>
+            </>
+          )}
           <button disabled={actionPending} onClick={() => void openHostedPage('logout')}>Sign out</button>
         </>
       )}

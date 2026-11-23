@@ -1,4 +1,5 @@
 import Keycloak, { type KeycloakConfig } from 'keycloak-js'
+import { monitoringsPath } from './guards'
 
 type Profile = {
   id: string
@@ -14,6 +15,8 @@ export type SessionState =
   | { kind: 'loading-profile' }
   | { kind: 'profile-error'; client: Keycloak; retry: () => void }
   | { kind: 'signed-in'; client: Keycloak; profile: Profile }
+
+const returnPathKey = 'price-crawler:return-path'
 
 let clientPromise: Promise<Keycloak> | undefined
 let onTokenExpired: (() => void) | undefined
@@ -31,6 +34,12 @@ function initSession() {
       redirectUri: callbackURL(),
       checkLoginIframe: false,
     })
+    const returnPath = window.sessionStorage.getItem(returnPathKey)
+    window.sessionStorage.removeItem(returnPathKey)
+    if (client.authenticated && returnPath === monitoringsPath) {
+      window.history.replaceState(null, '', returnPath)
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    }
     return client
   })()
   return clientPromise
@@ -40,7 +49,12 @@ function callbackURL() {
   return new URL('/', window.location.origin).href
 }
 
-export function hostedAction(client: Keycloak, action: 'login' | 'register' | 'logout') {
+export function hostedAction(client: Keycloak, action: 'login' | 'register' | 'logout', returnPath: string) {
+  if (action !== 'logout' && returnPath === monitoringsPath) {
+    window.sessionStorage.setItem(returnPathKey, returnPath)
+  } else {
+    window.sessionStorage.removeItem(returnPathKey)
+  }
   return client[action]({ redirectUri: callbackURL() })
 }
 
