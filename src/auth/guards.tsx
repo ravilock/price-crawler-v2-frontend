@@ -10,6 +10,17 @@ export function canManageMonitorings(roles: readonly string[]) {
   return roles.includes('entrepreneur')
 }
 
+const roleNames: Record<string, string> = {
+  end_user: 'Consumidor',
+  entrepreneur: 'Empreendedor',
+  manager: 'Gestor',
+  admin: 'Administrador',
+}
+
+export function roleLabel(role: string) {
+  return roleNames[role] ?? role
+}
+
 export function useAppPath() {
   const [pathname, setPathname] = useState(() => window.location.pathname)
 
@@ -42,11 +53,11 @@ export function ProfileNavigation({ roles, pathname, navigate }: {
   navigate: (event: MouseEvent<HTMLAnchorElement>) => void
 }) {
   return (
-    <nav aria-label="Account">
-      <a href="/" onClick={navigate} aria-current={pathname === '/' ? 'page' : undefined}>Profile</a>
+    <nav className="side-nav" aria-label="Menu da conta">
+      <a className="side-link" href="/" onClick={navigate} aria-current={pathname === '/' ? 'page' : undefined}>Início</a>
       {canManageMonitorings(roles) && (
-        <a href={monitoringsPath} onClick={navigate}
-          aria-current={isMonitoringRoute(pathname) ? 'page' : undefined}>Monitorings</a>
+        <a className="side-link" href={monitoringsPath} onClick={navigate}
+          aria-current={isMonitoringRoute(pathname) ? 'page' : undefined}>Monitoramentos</a>
       )}
     </nav>
   )
@@ -54,7 +65,7 @@ export function ProfileNavigation({ roles, pathname, navigate }: {
 
 export function MonitoringGuard({ roles, children }: { roles: readonly string[]; children: ReactNode }) {
   if (!canManageMonitorings(roles)) {
-    return <p role="alert">Access denied. Monitorings require the entrepreneur role.</p>
+    return <p className="panel" role="alert">Acesso negado. Monitoramentos exigem o papel de empreendedor.</p>
   }
   return children
 }

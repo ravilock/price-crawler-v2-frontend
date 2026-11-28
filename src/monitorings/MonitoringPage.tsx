@@ -50,7 +50,7 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
         if (!request.signal.aborted) {
           setView(error instanceof MonitoringAPIError && error.status === 404
             ? { kind: 'missing' }
-            : { kind: 'error', message: 'Monitorings could not be loaded.' })
+            : { kind: 'error', message: 'Não foi possível carregar os monitoramentos.' })
         }
       }
     }
@@ -75,15 +75,15 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
       if (signal.aborted) return
       const status = error instanceof MonitoringAPIError ? error.status : 0
       if (status === 409) {
-        setNotice('You already monitor this product.')
+        setNotice('Você já monitora este produto.')
       } else if (status === 404) {
         if (id === undefined) setNotice(missing)
         refresh()
       } else if (status !== 401) {
         if (status >= 400 && status < 500) {
-          setNotice('The monitoring change was rejected.')
+          setNotice('A alteração do monitoramento foi recusada.')
         } else {
-          setNotice('The result of the change could not be confirmed. Check the refreshed monitorings before trying again.')
+          setNotice('Não foi possível confirmar o resultado. Confira a lista atualizada antes de tentar de novo.')
           refresh()
         }
       }
@@ -99,7 +99,7 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
     void mutate(async (signal) => {
       const record = await api.create(productId, signal)
       if (!signal.aborted) goTo(detailPath(record.id))
-    }, 'The selected product is no longer available.')
+    }, 'O produto selecionado não está mais disponível.')
   }
 
   function changeActivation(record: Monitoring) {
@@ -110,14 +110,14 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
           ? { ...current, records: current.records.map((item) => item.id === updated.id ? updated : item) }
           : current)
       }
-    }, 'This monitoring is unavailable.')
+    }, 'Este monitoramento não está disponível.')
   }
 
   function remove(record: Monitoring) {
     void mutate(async (signal) => {
       await api.remove(record.id, signal)
       if (!signal.aborted) goTo(monitoringsPath)
-    }, 'This monitoring is unavailable.')
+    }, 'Este monitoramento não está disponível.')
   }
 
   function label(record: Monitoring, products: Product[]) {
@@ -126,53 +126,55 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
   }
 
   function activationButton(record: Monitoring) {
-    return <button disabled={pending || confirming} onClick={() => changeActivation(record)}>
-      {record.active ? 'Deactivate' : 'Activate'}
+    return <button className="btn ghost" disabled={pending || confirming} onClick={() => changeActivation(record)}>
+      {record.active ? 'Desativar' : 'Ativar'}
     </button>
   }
 
   return (
     <section className="monitorings" aria-labelledby="monitoring-heading" aria-busy={view.kind === 'loading' || pending}>
-      <h2 id="monitoring-heading">{id === undefined ? 'Monitorings' : 'Monitoring details'}</h2>
-      {id !== undefined && <p><a href={monitoringsPath} onClick={navigate}>Back to monitorings</a></p>}
-      {notice && <p role="alert">{notice}</p>}
-      {pending && <p role="status">Saving monitoring change…</p>}
-      {view.kind === 'loading' && <p role="status">Loading monitorings…</p>}
-      {view.kind === 'missing' && <p role="alert">This monitoring is unavailable.</p>}
+      <header className="page-head">
+        <h2 id="monitoring-heading">{id === undefined ? 'Monitoramentos' : 'Detalhe do monitoramento'}</h2>
+      </header>
+      {id !== undefined && <p><a className="back" href={monitoringsPath} onClick={navigate}>Voltar aos monitoramentos</a></p>}
+      {notice && <p className="form-error" role="alert">{notice}</p>}
+      {pending && <p role="status">Salvando a alteração…</p>}
+      {view.kind === 'loading' && <p role="status">Carregando monitoramentos…</p>}
+      {view.kind === 'missing' && <p className="panel" role="alert">Este monitoramento não está disponível.</p>}
       {view.kind === 'error' && (
-        <>
+        <div className="panel">
           <p role="alert">{view.message}</p>
-          <button onClick={refresh}>Retry</button>
-        </>
+          <button type="button" className="btn" onClick={refresh}>Tentar de novo</button>
+        </div>
       )}
       {view.kind === 'ready' && id === undefined && (
         <>
           {creating ? (
-            <form onSubmit={create}>
-              {view.products.length === 0 ? <p>No products are available to monitor.</p> : (
-                <>
-                  <label htmlFor="monitoring-product">Product</label>
+            <form className="panel stack" onSubmit={create}>
+              {view.products.length === 0 ? <p>Nenhum produto disponível para monitorar.</p> : (
+                <label className="field" htmlFor="monitoring-product">
+                  Produto
                   <select id="monitoring-product" required value={productId} disabled={pending}
                     onChange={(event) => setProductId(event.target.value)}>
-                    <option value="">Select a product</option>
+                    <option value="">Selecione um produto</option>
                     {view.products.map((product) => (
                       <option key={product.id} value={product.id}>{productLabel(product)}</option>
                     ))}
                   </select>
-                </>
+                </label>
               )}
               <div className="actions">
-                <button type="submit" disabled={pending || !productId}>Create monitoring</button>
-                <button type="button" disabled={pending} onClick={() => { setCreating(false); setNotice('') }}>Cancel</button>
+                <button className="btn" type="submit" disabled={pending || !productId}>Criar monitoramento</button>
+                <button className="btn ghost" type="button" disabled={pending} onClick={() => { setCreating(false); setNotice('') }}>Cancelar</button>
               </div>
             </form>
-          ) : <button onClick={() => setCreating(true)}>New monitoring</button>}
-          {view.records.length === 0 ? <p>You have no monitorings.</p> : (
-            <ul className="monitoring-list">
+          ) : <button type="button" className="btn" onClick={() => setCreating(true)}>Novo monitoramento</button>}
+          {view.records.length === 0 ? <p className="panel">Você ainda não monitora nenhum produto.</p> : (
+            <ul className="monitoring-list panel">
               {view.records.map((record) => (
                 <li key={record.id}>
                   <a href={detailPath(record.id)} onClick={navigate}>{label(record, view.products)}</a>
-                  <span>{record.active ? 'Active' : 'Inactive'}</span>
+                  <span className={record.active ? 'status success' : 'status pending'}>{record.active ? 'Ativo' : 'Inativo'}</span>
                   {activationButton(record)}
                 </li>
               ))}
@@ -181,25 +183,25 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
         </>
       )}
       {view.kind === 'ready' && id !== undefined && view.records.map((record) => (
-        <div key={record.id}>
+        <div className="panel" key={record.id}>
           <h3>{label(record, view.products)}</h3>
           <dl>
-            <dt>Status</dt><dd>{record.active ? 'Active' : 'Inactive'}</dd>
-            <dt>Created</dt><dd><time dateTime={record.createdAt}>{formatDate(record.createdAt)}</time></dd>
-            <dt>Updated</dt><dd><time dateTime={record.updatedAt}>{formatDate(record.updatedAt)}</time></dd>
+            <dt>Situação</dt><dd>{record.active ? 'Ativo' : 'Inativo'}</dd>
+            <dt>Criado em</dt><dd><time dateTime={record.createdAt}>{formatDate(record.createdAt)}</time></dd>
+            <dt>Atualizado em</dt><dd><time dateTime={record.updatedAt}>{formatDate(record.updatedAt)}</time></dd>
           </dl>
           {confirming ? (
             <div>
-              <p>Delete this monitoring?</p>
+              <p>Excluir este monitoramento?</p>
               <div className="actions">
-                <button disabled={pending} onClick={() => remove(record)}>Confirm deletion</button>
-                <button disabled={pending} onClick={() => setConfirming(false)}>Cancel</button>
+                <button type="button" className="btn" disabled={pending} onClick={() => remove(record)}>Confirmar exclusão</button>
+                <button type="button" className="btn ghost" disabled={pending} onClick={() => setConfirming(false)}>Cancelar</button>
               </div>
             </div>
           ) : (
             <div className="actions">
               {activationButton(record)}
-              <button disabled={pending} onClick={() => setConfirming(true)}>Delete monitoring</button>
+              <button type="button" className="btn ghost" disabled={pending} onClick={() => setConfirming(true)}>Excluir monitoramento</button>
             </div>
           )}
         </div>
@@ -213,5 +215,5 @@ function productLabel(product: Product) {
 }
 
 function formatDate(value: string) {
-  return new Date(value).toLocaleString()
+  return new Date(value).toLocaleString('pt-BR')
 }
