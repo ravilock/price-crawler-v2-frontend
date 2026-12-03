@@ -179,6 +179,8 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   border-top: 1px solid #f0edf5;
 }
 .monitoring-list a { font-weight: 800; text-decoration: none; }
+.product-thumb { width: 56px; height: 56px; object-fit: contain; border-radius: 10px; background: #fff; border: 1px solid #f0edf5; flex: 0 0 auto; }
+.product-image { display: block; width: 100%; max-width: 320px; max-height: 320px; object-fit: contain; margin: 16px 0 0; border-radius: 16px; background: #fff; border: 1px solid #f0edf5; }
 .monitorings dl, .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; }
 .monitorings dd, .facts dd { margin: 0; }
 .facts { margin: 12px 0; }
@@ -192,6 +194,172 @@ a.pill { display: inline-flex; align-items: center; text-decoration: none; }
 .status { display: inline-flex; border-radius: 999px; padding: 4px 8px; font-size: 12px; font-weight: 800; }
 .status.success { background: #e5f8ec; color: #128a3e; }
 .status.pending { background: #f3f1f6; color: #6e6580; }
+
+.catalog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.catalog-search { flex: 1 1 260px; }
+.catalog-size { flex: 0 0 130px; }
+.catalog-count { margin: 12px 0 0; font-size: 13px; font-weight: 700; }
+
+.catalog-grid {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 16px;
+}
+.product-card {
+  background: #fff;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid #ece7f4;
+  box-shadow: 0 10px 26px rgba(42, 13, 82, 0.05);
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+.product-card:hover {
+  transform: translateY(-2px);
+  border-color: #d6c8eb;
+  box-shadow: 0 16px 34px rgba(42, 13, 82, 0.1);
+}
+.product-card-link {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  text-decoration: none;
+}
+.product-thumb {
+  aspect-ratio: 4 / 3;
+  background: #f7f4fb;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  overflow: hidden;
+}
+.product-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+.product-thumb-empty {
+  font-size: 12px;
+  font-weight: 700;
+  color: #8b819d;
+}
+.product-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  flex: 1;
+}
+.product-title {
+  font-size: 15px;
+  line-height: 1.3;
+  color: #1d1630;
+}
+.product-brand { font-size: 13px; }
+.product-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+.product-tag {
+  background: #f3eff9;
+  color: #4a2d75;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+.detail-thumb {
+  width: 84px;
+  height: 84px;
+  border-radius: 14px;
+  background: #fff;
+  border: 1px solid #ece7f4;
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  flex: 0 0 auto;
+}
+.detail-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 20px;
+}
+.pager-status {
+  font-weight: 800;
+  color: #3a1468;
+}
+
+.picker { display: grid; gap: 8px; }
+.picker-selected {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #f7f4fb;
+  border: 1px solid #dfd6ee;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.picker-selected-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.picker-results {
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid #e6e1ef;
+  border-radius: 12px;
+  background: #fff;
+  display: grid;
+  gap: 4px;
+}
+.picker-option {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.picker-option:hover:not(:disabled),
+.picker-option[aria-pressed="true"] {
+  background: #f3eff9;
+}
+.picker-option strong { color: #1d1630; font-size: 14px; }
+.picker-option span { color: #6e6580; font-size: 12px; }
 
 @media (max-width: 900px) {
   .auth-card, .app-frame { grid-template-columns: 1fr; }

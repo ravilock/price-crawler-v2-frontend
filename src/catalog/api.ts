@@ -6,6 +6,12 @@ export type Price = {
   paymentCondition: string
 }
 
+export type ProductImage = {
+  contentType: string
+  dataBase64: string
+  sourceUrl?: string
+}
+
 export type CatalogProduct = {
   id: string
   title: string
@@ -13,6 +19,7 @@ export type CatalogProduct = {
   model?: string
   variant: { description: string }
   packaging: { description: string; unitCount: number }
+  image?: ProductImage
 }
 
 export type OfferSummary = {
