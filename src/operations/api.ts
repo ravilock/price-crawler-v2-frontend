@@ -64,7 +64,7 @@ export type Review = {
   publicationEffect?: string
 }
 
-type Page<T> = { items: T[]; nextCursor: string | null }
+type Page<T> = { items: T[]; nextCursor?: string | null }
 
 export type ProductInput = {
   title: string
@@ -99,9 +99,10 @@ export type ReviewDecision = {
   observedPackaging?: { description: string; unitCount: number }
 }
 
-function pageQuery(cursor?: string, extra?: Record<string, string>) {
+function pageQuery(cursor?: string, extra?: Record<string, string>, limit?: number) {
   const params = new URLSearchParams()
   if (cursor) params.set('cursor', cursor)
+  if (limit !== undefined) params.set('limit', String(limit))
   for (const [key, value] of Object.entries(extra ?? {})) {
     if (value) params.set(key, value)
   }
@@ -115,10 +116,10 @@ export function operationsAPI(client: Pick<Keycloak, 'token'>, expire: () => voi
   const request = authorizedRequest(client, expire)
   const empty = { 'Idempotency-Key': '' }
   return {
-    sources: (signal: AbortSignal, cursor?: string) =>
-      request<Page<OperatorSource>>(`${root}/sources${pageQuery(cursor)}`, signal),
-    offers: (signal: AbortSignal, cursor?: string) =>
-      request<Page<OperatorOffer>>(`${root}/offers${pageQuery(cursor)}`, signal),
+    sources: (signal: AbortSignal, cursor?: string, limit?: number) =>
+      request<Page<OperatorSource>>(`${root}/sources${pageQuery(cursor, undefined, limit)}`, signal),
+    offers: (signal: AbortSignal, cursor?: string, limit?: number) =>
+      request<Page<OperatorOffer>>(`${root}/offers${pageQuery(cursor, undefined, limit)}`, signal),
     offer: (id: string, signal: AbortSignal) =>
       request<OperatorOffer>(`${root}/offers/${encodeURIComponent(id)}`, signal),
     registerOffer: (sourceId: string, url: string, signal: AbortSignal) =>
@@ -137,12 +138,12 @@ export function operationsAPI(client: Pick<Keycloak, 'token'>, expire: () => voi
       request<{ offerId: string; status: string }>(`${root}/offers/${encodeURIComponent(id)}/reactivation`, signal, 'PUT', { reason }),
     discover: (sourceId: string, key: string, signal: AbortSignal) =>
       request<CollectionJob>(`${root}/sources/${encodeURIComponent(sourceId)}/discoveries`, signal, 'POST', undefined, { ...empty, 'Idempotency-Key': key }),
-    products: (signal: AbortSignal, cursor?: string) =>
-      request<Page<CatalogProduct & { gtin?: string }>>(`${root}/products${pageQuery(cursor)}`, signal),
+    products: (signal: AbortSignal, cursor?: string, limit?: number) =>
+      request<Page<CatalogProduct & { gtin?: string }>>(`${root}/products${pageQuery(cursor, undefined, limit)}`, signal),
     createProduct: (id: string, body: ProductInput, signal: AbortSignal) =>
       request<CatalogProduct & { gtin?: string }>(`${root}/products/${encodeURIComponent(id)}`, signal, 'PUT', body),
-    reviews: (signal: AbortSignal, filter: { kind?: string; status?: string; cursor?: string }) =>
-      request<Page<Review>>(`${root}/reviews${pageQuery(filter.cursor, { kind: filter.kind ?? '', status: filter.status ?? '' })}`, signal),
+    reviews: (signal: AbortSignal, filter: { kind?: string; status?: string; cursor?: string; limit?: number }) =>
+      request<Page<Review>>(`${root}/reviews${pageQuery(filter.cursor, { kind: filter.kind ?? '', status: filter.status ?? '' }, filter.limit)}`, signal),
     review: (id: string, signal: AbortSignal) =>
       request<Review>(`${root}/reviews/${encodeURIComponent(id)}`, signal),
     decide: (id: string, body: ReviewDecision, signal: AbortSignal) =>

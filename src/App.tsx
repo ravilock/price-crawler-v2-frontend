@@ -173,7 +173,7 @@ function SignedInPage({ pathname, session, navigate, goTo, entrepreneur, operato
   if (isNotificationsRoute(pathname)) {
     return (
       <MonitoringGuard roles={session.profile.roles}>
-        <NotificationsPage client={session.client} expire={session.expire} navigate={navigate} />
+        <NotificationsPage pathname={pathname} client={session.client} expire={session.expire} navigate={navigate} />
       </MonitoringGuard>
     )
   }

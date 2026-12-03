@@ -51,7 +51,7 @@ function CatalogList({ navigate }: { navigate: (event: MouseEvent<HTMLAnchorElem
     void catalogAPI.products(request.signal).then((page) => {
       if (request.signal.aborted) return
       setItems(page.items)
-      setCursor(page.nextCursor)
+      setCursor(page.nextCursor ?? null)
       setLoading(false)
     }, (error) => {
       if (request.signal.aborted) return
@@ -68,7 +68,7 @@ function CatalogList({ navigate }: { navigate: (event: MouseEvent<HTMLAnchorElem
     try {
       const page = await catalogAPI.products(new AbortController().signal, cursor)
       setItems((current) => [...current, ...page.items])
-      setCursor(page.nextCursor)
+      setCursor(page.nextCursor ?? null)
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível carregar mais produtos.'))
     } finally {
@@ -108,6 +108,7 @@ function CatalogDetail({ id, navigate }: {
   const [history, setHistory] = useState<HistoryEntry[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
@@ -116,7 +117,7 @@ function CatalogDetail({ id, navigate }: {
       if (request.signal.aborted) return
       setComparison(compared)
       setHistory(page.items)
-      setCursor(page.nextCursor)
+      setCursor(page.nextCursor ?? null)
       setLoading(false)
     }, (error) => {
       if (request.signal.aborted) return
@@ -127,14 +128,17 @@ function CatalogDetail({ id, navigate }: {
   }, [id])
 
   async function moreHistory() {
-    if (!cursor) return
+    if (!cursor || loadingMore) return
+    setLoadingMore(true)
     setNotice('')
     try {
       const page = await catalogAPI.history(id, new AbortController().signal, cursor)
       setHistory((current) => [...current, ...page.items])
-      setCursor(page.nextCursor)
+      setCursor(page.nextCursor ?? null)
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível carregar mais do histórico.'))
+    } finally {
+      setLoadingMore(false)
     }
   }
 
@@ -181,13 +185,14 @@ function CatalogDetail({ id, navigate }: {
                 <li key={entry.observationId}>
                   <strong>{entry.store}</strong>
                   <span>{formatPrice(entry.price)}</span>
+                  {entry.price && <span className="muted">{paymentLabel[entry.price.paymentCondition] ?? entry.price.paymentCondition}</span>}
                   <span className="muted">{availabilityLabel[entry.availability] ?? entry.availability}</span>
                   <time dateTime={entry.collectedAt}>{formatDate(entry.collectedAt)}</time>
                 </li>
               ))}
             </ul>
           )}
-          {cursor && <button type="button" className="btn" onClick={() => void moreHistory()}>Carregar mais</button>}
+          {cursor && <button type="button" className="btn" disabled={loadingMore} onClick={() => void moreHistory()}>Carregar mais</button>}
         </section>
       )}
     </section>

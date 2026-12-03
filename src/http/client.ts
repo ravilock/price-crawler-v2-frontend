@@ -56,6 +56,9 @@ const fieldMessages: Record<string, string> = {
 
 export function apiMessage(error: unknown, fallback: string) {
   if (!(error instanceof APIError) || error.status === 401) return ''
+  if (error.code === 'duplicate_offer' && error.existingOfferId) {
+    return `Esta URL já está cadastrada. Identificador: ${error.existingOfferId}.`
+  }
   if (error.code && messages[error.code]) return messages[error.code]
   if (error.status === 403) return 'Acesso negado para o seu papel.'
   if (error.status === 404) return 'O registro não está disponível.'

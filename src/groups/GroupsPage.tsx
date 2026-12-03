@@ -114,6 +114,7 @@ function GroupView({ id, client, expire, navigate, goTo }: {
   const api = useMemo(() => groupAPI(client, expire), [client, expire])
   const [group, setGroup] = useState<GroupDetail | null>(null)
   const [products, setProducts] = useState<CatalogProduct[]>([])
+  const [productsCursor, setProductsCursor] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [productId, setProductId] = useState('')
   const [loading, setLoading] = useState(true)
@@ -123,19 +124,38 @@ function GroupView({ id, client, expire, navigate, goTo }: {
 
   useEffect(() => {
     const request = new AbortController()
-    void Promise.all([api.get(id, request.signal), catalogAPI.products(request.signal)]).then(([loaded, page]) => {
+    void api.get(id, request.signal).then((loaded) => {
       if (request.signal.aborted) return
       setGroup(loaded)
       setName(loaded.name)
-      setProducts(page.items)
       setLoading(false)
     }, (error) => {
       if (request.signal.aborted) return
       setNotice(explainError(error, 'Não foi possível carregar o grupo.'))
       setLoading(false)
     })
+    void catalogAPI.products(request.signal, undefined, 100).then((page) => {
+      if (request.signal.aborted) return
+      setProducts(page.items)
+      setProductsCursor(page.nextCursor ?? null)
+    }, () => undefined)
     return () => request.abort()
   }, [api, id])
+
+  async function moreProducts() {
+    if (!productsCursor || pending) return
+    setPending(true)
+    setNotice('')
+    try {
+      const page = await catalogAPI.products(new AbortController().signal, productsCursor, 100)
+      setProducts((current) => [...current, ...page.items])
+      setProductsCursor(page.nextCursor ?? null)
+    } catch (error) {
+      setNotice(explainError(error, 'Não foi possível carregar mais produtos do catálogo.'))
+    } finally {
+      setPending(false)
+    }
+  }
 
   async function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -227,6 +247,11 @@ function GroupView({ id, client, expire, navigate, goTo }: {
                 {products.map((product) => <option key={product.id} value={product.id}>{catalogLabel(product)}</option>)}
               </select>
             </label>
+            {productsCursor && (
+              <button type="button" className="btn ghost" disabled={pending} onClick={() => void moreProducts()}>
+                Carregar mais produtos do catálogo
+              </button>
+            )}
             <label className="field" htmlFor="group-product-id">
               Identificador
               <input id="group-product-id" value={productId} disabled={pending} onChange={(event) => setProductId(event.target.value.trim())} />

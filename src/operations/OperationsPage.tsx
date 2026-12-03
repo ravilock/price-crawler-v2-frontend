@@ -3,7 +3,7 @@ import type Keycloak from 'keycloak-js'
 import { operationsPath } from '../auth/guards'
 import type { CatalogProduct } from '../catalog/api'
 import { catalogLabel, formatDate, isObjectId, isRequestKey, newObjectId, newRequestKey } from '../format'
-import { explainError } from '../http/client'
+import { APIError, explainError } from '../http/client'
 import {
   operationsAPI,
   type CollectionJob,
@@ -30,6 +30,8 @@ const statusLabel: Record<string, string> = {
   none: 'Sem publicação',
 }
 
+const activeJobStatuses = new Set(['pending', 'processing', 'retry_wait'])
+
 function label(value: string) {
   return statusLabel[value] ?? value
 }
@@ -45,8 +47,8 @@ export function OperationsPage({ pathname, client, expire, navigate, goTo }: {
   const parts = rest ? rest.split('/').filter(Boolean) : []
   const current = parts[0] ?? 'sources'
   const id = parts[1]
-  const known = current === 'sources' || current === 'offers' || current === 'products' || current === 'reviews'
-  const allowsId = current === 'offers' || current === 'reviews'
+  const known = current === 'sources' || current === 'offers' || current === 'products' || current === 'reviews' || current === 'jobs'
+  const allowsId = current === 'offers' || current === 'reviews' || current === 'jobs'
   return (
     <section>
       <header className="page-head">
@@ -58,15 +60,17 @@ export function OperationsPage({ pathname, client, expire, navigate, goTo }: {
         <SectionLink href={`${operationsPath}/offers`} current={current === 'offers'} navigate={navigate}>Ofertas</SectionLink>
         <SectionLink href={`${operationsPath}/products`} current={current === 'products'} navigate={navigate}>Produtos</SectionLink>
         <SectionLink href={`${operationsPath}/reviews`} current={current === 'reviews'} navigate={navigate}>Revisões</SectionLink>
+        <SectionLink href={`${operationsPath}/jobs`} current={current === 'jobs'} navigate={navigate}>Jobs</SectionLink>
       </nav>
       {!known || parts.length > 2 || (id !== undefined && !allowsId) ? <p className="panel" role="alert">Esta página não está disponível.</p> : (
         <>
-          {current === 'sources' && <Sources client={client} expire={expire} />}
+          {current === 'sources' && <Sources client={client} expire={expire} navigate={navigate} />}
           {current === 'offers' && !id && <Offers client={client} expire={expire} navigate={navigate} goTo={goTo} />}
           {current === 'offers' && id && <OfferDetail id={id} client={client} expire={expire} navigate={navigate} />}
           {current === 'products' && <Products client={client} expire={expire} />}
           {current === 'reviews' && !id && <Reviews client={client} expire={expire} navigate={navigate} />}
           {current === 'reviews' && id && <ReviewDetail id={id} client={client} expire={expire} navigate={navigate} />}
+          {current === 'jobs' && <JobLookup initialId={id} client={client} expire={expire} navigate={navigate} goTo={goTo} />}
         </>
       )}
     </section>
@@ -82,7 +86,11 @@ function SectionLink({ href, current, navigate, children }: {
   return <a href={href} onClick={navigate} aria-current={current ? 'page' : undefined}>{children}</a>
 }
 
-function Sources({ client, expire }: { client: Keycloak; expire: () => void }) {
+function Sources({ client, expire, navigate }: {
+  client: Keycloak
+  expire: () => void
+  navigate: (event: MouseEvent<HTMLAnchorElement>) => void
+}) {
   const api = useMemo(() => operationsAPI(client, expire), [client, expire])
   const [items, setItems] = useState<OperatorSource[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
@@ -96,7 +104,7 @@ function Sources({ client, expire }: { client: Keycloak; expire: () => void }) {
     void api.sources(request.signal).then((page) => {
       if (request.signal.aborted) return
       setItems(page.items)
-      setCursor(page.nextCursor)
+      setCursor(page.nextCursor ?? null)
       setLoading(false)
     }, (error) => {
       if (!request.signal.aborted) {
@@ -107,11 +115,35 @@ function Sources({ client, expire }: { client: Keycloak; expire: () => void }) {
     return () => request.abort()
   }, [api])
 
+  const activeJobsKey = Object.entries(jobs)
+    .filter(([, job]) => activeJobStatuses.has(job.status))
+    .map(([sourceId, job]) => `${sourceId}:${job.id}`)
+    .join(',')
+
+  useEffect(() => {
+    if (!activeJobsKey) return
+    const entries = activeJobsKey.split(',').map((pair) => pair.split(':') as [string, string])
+    const request = new AbortController()
+    const timer = window.setInterval(() => {
+      for (const [sourceId, jobId] of entries) {
+        void api.job(jobId, request.signal).then((next) => {
+          if (!request.signal.aborted) {
+            setJobs((current) => ({ ...current, [sourceId]: next }))
+          }
+        }, () => undefined)
+      }
+    }, 3000)
+    return () => {
+      request.abort()
+      window.clearInterval(timer)
+    }
+  }, [api, activeJobsKey])
+
   async function more() {
     if (!cursor) return
     const page = await api.sources(new AbortController().signal, cursor)
     setItems((current) => [...current, ...page.items])
-    setCursor(page.nextCursor)
+    setCursor(page.nextCursor ?? null)
   }
 
   async function discover(source: OperatorSource) {
@@ -122,6 +154,19 @@ function Sources({ client, expire }: { client: Keycloak; expire: () => void }) {
       setJobs((current) => ({ ...current, [source.id]: job }))
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível pedir a descoberta.'))
+    } finally {
+      setPending('')
+    }
+  }
+
+  async function refreshJob(sourceId: string, jobId: string) {
+    setPending(sourceId)
+    setNotice('')
+    try {
+      const next = await api.job(jobId, new AbortController().signal)
+      setJobs((current) => ({ ...current, [sourceId]: next }))
+    } catch (error) {
+      setNotice(explainError(error, 'Não foi possível atualizar o job de descoberta.'))
     } finally {
       setPending('')
     }
@@ -142,7 +187,12 @@ function Sources({ client, expire }: { client: Keycloak; expire: () => void }) {
               <span className="muted">Limite {source.activeOfferLimit}</span>
               <span className="muted">{source.discoveryMode ? `Descoberta ${source.discoveryMode}` : 'Sem descoberta aprovada'}</span>
               <button type="button" className="btn" disabled={pending === source.id} onClick={() => void discover(source)}>Pedir descoberta</button>
-              {jobs[source.id] && <JobSummary job={jobs[source.id]} />}
+              {jobs[source.id] && (
+                <>
+                  <JobSummary job={jobs[source.id]} navigate={navigate} />
+                  <button type="button" className="btn ghost" disabled={pending === source.id} onClick={() => void refreshJob(source.id, jobs[source.id].id)}>Atualizar job</button>
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -161,20 +211,23 @@ function Offers({ client, expire, navigate, goTo }: {
   const api = useMemo(() => operationsAPI(client, expire), [client, expire])
   const [items, setItems] = useState<OperatorOffer[]>([])
   const [sources, setSources] = useState<OperatorSource[]>([])
+  const [sourceCursor, setSourceCursor] = useState<string | null>(null)
   const [cursor, setCursor] = useState<string | null>(null)
   const [sourceId, setSourceId] = useState('')
   const [url, setUrl] = useState('')
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
+  const [existingOfferId, setExistingOfferId] = useState('')
 
   useEffect(() => {
     const request = new AbortController()
-    void Promise.all([api.offers(request.signal), api.sources(request.signal)]).then(([offers, sourcePage]) => {
+    void Promise.all([api.offers(request.signal), api.sources(request.signal, undefined, 100)]).then(([offers, sourcePage]) => {
       if (request.signal.aborted) return
       setItems(offers.items)
-      setCursor(offers.nextCursor)
+      setCursor(offers.nextCursor ?? null)
       setSources(sourcePage.items)
+      setSourceCursor(sourcePage.nextCursor ?? null)
       setLoading(false)
     }, (error) => {
       if (!request.signal.aborted) {
@@ -185,15 +238,34 @@ function Offers({ client, expire, navigate, goTo }: {
     return () => request.abort()
   }, [api])
 
+  async function moreSources() {
+    if (!sourceCursor || pending) return
+    setPending(true)
+    setNotice('')
+    try {
+      const page = await api.sources(new AbortController().signal, sourceCursor, 100)
+      setSources((current) => [...current, ...page.items])
+      setSourceCursor(page.nextCursor ?? null)
+    } catch (error) {
+      setNotice(explainError(error, 'Não foi possível carregar mais fontes.'))
+    } finally {
+      setPending(false)
+    }
+  }
+
   async function register(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!sourceId || !url || pending) return
     setPending(true)
     setNotice('')
+    setExistingOfferId('')
     try {
       const created = await api.registerOffer(sourceId, url, new AbortController().signal)
       goTo(`${operationsPath}/offers/${created.id}`)
     } catch (error) {
+      if (error instanceof APIError && error.existingOfferId) {
+        setExistingOfferId(error.existingOfferId)
+      }
       setNotice(explainError(error, 'Não foi possível cadastrar a oferta.'))
       setPending(false)
     }
@@ -201,7 +273,17 @@ function Offers({ client, expire, navigate, goTo }: {
 
   return (
     <div aria-busy={loading || pending}>
-      {notice && <p className="form-error" role="alert">{notice}</p>}
+      {notice && (
+        <p className="form-error" role="alert">
+          {notice}
+          {existingOfferId && (
+            <>
+              {' '}
+              <a className="linkish" href={`${operationsPath}/offers/${existingOfferId}`} onClick={navigate}>Abrir oferta existente</a>
+            </>
+          )}
+        </p>
+      )}
       <form className="panel stack" onSubmit={(event) => void register(event)}>
         <h2>Cadastrar oferta</h2>
         <label className="field" htmlFor="offer-source">
@@ -211,6 +293,9 @@ function Offers({ client, expire, navigate, goTo }: {
             {sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}
           </select>
         </label>
+        {sourceCursor && (
+          <button type="button" className="btn ghost" disabled={pending} onClick={() => void moreSources()}>Carregar mais fontes</button>
+        )}
         <label className="field" htmlFor="offer-url">
           URL do produto
           <input id="offer-url" type="url" required value={url} disabled={pending} onChange={(event) => setUrl(event.target.value)} />
@@ -231,7 +316,7 @@ function Offers({ client, expire, navigate, goTo }: {
       )}
       {cursor && <button type="button" className="btn" onClick={() => void api.offers(new AbortController().signal, cursor).then((page) => {
         setItems((current) => [...current, ...page.items])
-        setCursor(page.nextCursor)
+        setCursor(page.nextCursor ?? null)
       }).catch((error) => setNotice(explainError(error, 'Não foi possível carregar mais ofertas.')))}>Carregar mais</button>}
     </div>
   )
@@ -246,11 +331,13 @@ function OfferDetail({ id, client, expire, navigate }: {
   const api = useMemo(() => operationsAPI(client, expire), [client, expire])
   const [offer, setOffer] = useState<OperatorOffer | null>(null)
   const [products, setProducts] = useState<CatalogProduct[]>([])
+  const [productsCursor, setProductsCursor] = useState<string | null>(null)
   const [collection, setCollection] = useState<CollectionResult | null>(null)
   const [job, setJob] = useState<CollectionJob | null>(null)
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
   const [productId, setProductId] = useState('')
   const [method, setMethod] = useState<'gtin' | 'brand_model'>('gtin')
   const [reference, setReference] = useState('')
@@ -266,10 +353,11 @@ function OfferDetail({ id, client, expire, navigate }: {
       return
     }
     const request = new AbortController()
-    void Promise.all([api.offer(id, request.signal), api.products(request.signal)]).then(([loaded, page]) => {
+    void Promise.all([api.offer(id, request.signal), api.products(request.signal, undefined, 100)]).then(([loaded, page]) => {
       if (request.signal.aborted) return
       setOffer(loaded)
       setProducts(page.items)
+      setProductsCursor(page.nextCursor ?? null)
       setLoading(false)
     }, (error) => {
       if (!request.signal.aborted) {
@@ -280,11 +368,14 @@ function OfferDetail({ id, client, expire, navigate }: {
     return () => request.abort()
   }, [api, id])
 
+  const jobId = job?.id
+  const jobStatus = job?.status
+
   useEffect(() => {
-    if (!job || !['pending', 'processing', 'retry_wait'].includes(job.status)) return
+    if (!jobId || !jobStatus || !activeJobStatuses.has(jobStatus)) return
     const request = new AbortController()
     const timer = window.setInterval(() => {
-      void api.job(job.id, request.signal).then((next) => {
+      void api.job(jobId, request.signal).then((next) => {
         if (!request.signal.aborted) setJob(next)
       }, () => undefined)
     }, 3000)
@@ -292,12 +383,13 @@ function OfferDetail({ id, client, expire, navigate }: {
       request.abort()
       window.clearInterval(timer)
     }
-  }, [api, job])
+  }, [api, jobId, jobStatus])
 
   async function run(action: () => Promise<void>) {
     if (pending) return
     setPending(true)
     setNotice('')
+    setStatusMessage('')
     try {
       await action()
     } catch (error) {
@@ -317,13 +409,36 @@ function OfferDetail({ id, client, expire, navigate }: {
         ...(method === 'gtin' ? { observedGtin: gtin.trim() } : { observedBrand: brand.trim(), observedModel: model.trim() }),
       }, new AbortController().signal)
       setOffer(await api.offer(id, new AbortController().signal))
+      setStatusMessage('Ligação aprovada com sucesso.')
     })
   }
+
+  function reactivate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void run(async () => {
+      const result = await api.reactivate(id, reason.trim(), new AbortController().signal)
+      setOffer(await api.offer(id, new AbortController().signal))
+      setReason('')
+      setStatusMessage(`Oferta reativada (${label(result.status)}).`)
+    })
+  }
+
+  async function moreProducts() {
+    if (!productsCursor || pending) return
+    await run(async () => {
+      const page = await api.products(new AbortController().signal, productsCursor, 100)
+      setProducts((current) => [...current, ...page.items])
+      setProductsCursor(page.nextCursor ?? null)
+    })
+  }
+
+  const activeCollectionRequestId = collection?.requestId ?? offer?.lastCollection?.requestId
 
   return (
     <div aria-busy={loading || pending}>
       <p><a className="back" href={`${operationsPath}/offers`} onClick={navigate}>Voltar às ofertas</a></p>
       {notice && <p className="form-error" role="alert">{notice}</p>}
+      {statusMessage && <p className="panel" role="status">{statusMessage}</p>}
       {loading && <p role="status">Carregando oferta…</p>}
       {offer && (
         <>
@@ -333,15 +448,29 @@ function OfferDetail({ id, client, expire, navigate }: {
               <dt>Fonte</dt><dd>{offer.source?.name ?? offer.sourceId}</dd>
               <dt>Ligação</dt><dd>{offer.linked ? 'Ligada' : 'Sem ligação'}</dd>
               {offer.link && <><dt>Produto</dt><dd>{offer.link.productId}</dd><dt>Evidência</dt><dd>{offer.link.evidenceMethod} · {offer.link.evidenceReference}</dd></>}
-              {offer.lastCollection && <><dt>Última coleta</dt><dd>{label(offer.lastCollection.status)} · {formatDate(offer.lastCollection.startedAt)}</dd></>}
+              {offer.lastCollection && (
+                <>
+                  <dt>Última coleta</dt>
+                  <dd>{label(offer.lastCollection.status)} · {formatDate(offer.lastCollection.startedAt)} · {offer.lastCollection.requestId}</dd>
+                </>
+              )}
             </dl>
             <div className="actions">
               <button type="button" className="btn" disabled={pending} onClick={() => void run(async () => setCollection(await api.collect(id, newRequestKey(), new AbortController().signal)))}>Coletar agora</button>
               <button type="button" className="btn ghost" disabled={pending} onClick={() => void run(async () => setJob(await api.enqueue(id, newRequestKey(), new AbortController().signal)))}>Enfileirar coleta</button>
+              {activeCollectionRequestId && (
+                <button type="button" className="btn ghost" disabled={pending} onClick={() => void run(async () => setCollection(await api.collection(id, activeCollectionRequestId, new AbortController().signal)))}>Atualizar coleta</button>
+              )}
             </div>
-            {collection && <p>Coleta {collection.requestId}: {label(collection.status)}{collection.reason ? ` · ${collection.reason}` : ''}</p>}
-            {collection && <button type="button" className="btn ghost" disabled={pending} onClick={() => void run(async () => setCollection(await api.collection(id, collection.requestId, new AbortController().signal)))}>Atualizar coleta</button>}
-            {job && <JobSummary job={job} />}
+            {collection && (
+              <p>
+                Coleta {collection.requestId}: {label(collection.status)}
+                {collection.reason ? ` · ${collection.reason}` : ''}
+                {collection.collectedAt ? ` · ${formatDate(collection.collectedAt)}` : ''}
+                {collection.retryAt ? ` · retoma ${formatDate(collection.retryAt)}` : ''}
+              </p>
+            )}
+            {job && <p><JobSummary job={job} navigate={navigate} /></p>}
           </section>
           <form className="panel stack" onSubmit={link}>
             <h2>Ligar ao produto</h2>
@@ -352,6 +481,9 @@ function OfferDetail({ id, client, expire, navigate }: {
                 {products.map((product) => <option key={product.id} value={product.id}>{catalogLabel(product)}</option>)}
               </select>
             </label>
+            {productsCursor && (
+              <button type="button" className="btn ghost" disabled={pending} onClick={() => void moreProducts()}>Carregar mais produtos</button>
+            )}
             <label className="field" htmlFor="link-method">
               Evidência
               <select id="link-method" value={method} disabled={pending} onChange={(event) => setMethod(event.target.value as 'gtin' | 'brand_model')}>
@@ -376,7 +508,7 @@ function OfferDetail({ id, client, expire, navigate }: {
             )}
             <button className="btn" type="submit" disabled={pending || !productId}>Ligar oferta</button>
           </form>
-          <form className="panel stack" onSubmit={(event) => { event.preventDefault(); void run(async () => { await api.reactivate(id, reason.trim(), new AbortController().signal); setOffer(await api.offer(id, new AbortController().signal)) }) }}>
+          <form className="panel stack" onSubmit={reactivate}>
             <h2>Reativar oferta</h2>
             <label className="field" htmlFor="reactivate-reason">
               Motivo
@@ -397,6 +529,7 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
+  const [draftId, setDraftId] = useState(() => newObjectId())
   const [title, setTitle] = useState('')
   const [brand, setBrand] = useState('')
   const [model, setModel] = useState('')
@@ -410,7 +543,7 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
     void api.products(request.signal).then((page) => {
       if (request.signal.aborted) return
       setItems(page.items)
-      setCursor(page.nextCursor)
+      setCursor(page.nextCursor ?? null)
       setLoading(false)
     }, (error) => {
       if (!request.signal.aborted) {
@@ -421,14 +554,22 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
     return () => request.abort()
   }, [api])
 
+  function updateField(setter: (value: string) => void, value: string) {
+    setter(value)
+    setDraftId(newObjectId())
+  }
+
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const unitCount = Number(units)
-    if (!Number.isInteger(unitCount) || unitCount < 1 || pending) return
+    if (!Number.isInteger(unitCount) || unitCount < 1 || pending) {
+      if (!pending) setNotice('Informe um número inteiro positivo de unidades.')
+      return
+    }
     setPending(true)
     setNotice('')
     try {
-      const created = await api.createProduct(newObjectId(), {
+      const created = await api.createProduct(draftId, {
         title: title.trim(),
         ...(brand.trim() ? { brand: brand.trim() } : {}),
         ...(model.trim() ? { model: model.trim() } : {}),
@@ -436,7 +577,8 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
         variant: { description: variant.trim() },
         packaging: { description: packaging.trim(), unitCount },
       }, new AbortController().signal)
-      setItems((current) => [created, ...current])
+      setItems((current) => [created, ...current.filter((item) => item.id !== created.id)])
+      setDraftId(newObjectId())
       setTitle('')
       setBrand('')
       setModel('')
@@ -456,13 +598,13 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
       {notice && <p className="form-error" role="alert">{notice}</p>}
       <form className="panel stack" onSubmit={(event) => void create(event)}>
         <h2>Novo produto</h2>
-        <label className="field" htmlFor="product-title">Título<input id="product-title" required value={title} disabled={pending} onChange={(event) => setTitle(event.target.value)} /></label>
-        <label className="field" htmlFor="product-brand">Marca<input id="product-brand" value={brand} disabled={pending} onChange={(event) => setBrand(event.target.value)} /></label>
-        <label className="field" htmlFor="product-model">Modelo<input id="product-model" value={model} disabled={pending} onChange={(event) => setModel(event.target.value)} /></label>
-        <label className="field" htmlFor="product-gtin">GTIN<input id="product-gtin" value={gtin} disabled={pending} onChange={(event) => setGtin(event.target.value)} /></label>
-        <label className="field" htmlFor="product-variant">Variante<input id="product-variant" required value={variant} disabled={pending} onChange={(event) => setVariant(event.target.value)} /></label>
-        <label className="field" htmlFor="product-pack">Embalagem<input id="product-pack" required value={packaging} disabled={pending} onChange={(event) => setPackaging(event.target.value)} /></label>
-        <label className="field" htmlFor="product-units">Unidades<input id="product-units" required inputMode="numeric" value={units} disabled={pending} onChange={(event) => setUnits(event.target.value)} /></label>
+        <label className="field" htmlFor="product-title">Título<input id="product-title" required value={title} disabled={pending} onChange={(event) => updateField(setTitle, event.target.value)} /></label>
+        <label className="field" htmlFor="product-brand">Marca<input id="product-brand" value={brand} disabled={pending} onChange={(event) => updateField(setBrand, event.target.value)} /></label>
+        <label className="field" htmlFor="product-model">Modelo<input id="product-model" value={model} disabled={pending} onChange={(event) => updateField(setModel, event.target.value)} /></label>
+        <label className="field" htmlFor="product-gtin">GTIN<input id="product-gtin" value={gtin} disabled={pending} onChange={(event) => updateField(setGtin, event.target.value)} /></label>
+        <label className="field" htmlFor="product-variant">Variante<input id="product-variant" required value={variant} disabled={pending} onChange={(event) => updateField(setVariant, event.target.value)} /></label>
+        <label className="field" htmlFor="product-pack">Embalagem<input id="product-pack" required value={packaging} disabled={pending} onChange={(event) => updateField(setPackaging, event.target.value)} /></label>
+        <label className="field" htmlFor="product-units">Unidades<input id="product-units" required inputMode="numeric" value={units} disabled={pending} onChange={(event) => updateField(setUnits, event.target.value)} /></label>
         <button className="btn" type="submit" disabled={pending}>Criar produto</button>
       </form>
       {loading && <p role="status">Carregando produtos…</p>}
@@ -478,7 +620,7 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
       )}
       {cursor && <button type="button" className="btn" onClick={() => void api.products(new AbortController().signal, cursor).then((page) => {
         setItems((current) => [...current, ...page.items])
-        setCursor(page.nextCursor)
+        setCursor(page.nextCursor ?? null)
       }).catch((error) => setNotice(explainError(error, 'Não foi possível carregar mais produtos.')))}>Carregar mais</button>}
     </div>
   )
@@ -502,7 +644,7 @@ function Reviews({ client, expire, navigate }: {
     void api.reviews(request.signal, { kind, status }).then((page) => {
       if (request.signal.aborted) return
       setItems(page.items)
-      setCursor(page.nextCursor)
+      setCursor(page.nextCursor ?? null)
       setLoading(false)
     }, (error) => {
       if (!request.signal.aborted) {
@@ -550,7 +692,7 @@ function Reviews({ client, expire, navigate }: {
       )}
       {cursor && <button type="button" className="btn" onClick={() => void api.reviews(new AbortController().signal, { kind, status, cursor }).then((page) => {
         setItems((current) => [...current, ...page.items])
-        setCursor(page.nextCursor)
+        setCursor(page.nextCursor ?? null)
       }).catch((error) => setNotice(explainError(error, 'Não foi possível carregar mais revisões.')))}>Carregar mais</button>}
     </div>
   )
@@ -565,6 +707,7 @@ function ReviewDetail({ id, client, expire, navigate }: {
   const api = useMemo(() => operationsAPI(client, expire), [client, expire])
   const [review, setReview] = useState<Review | null>(null)
   const [products, setProducts] = useState<CatalogProduct[]>([])
+  const [productsCursor, setProductsCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
@@ -587,10 +730,11 @@ function ReviewDetail({ id, client, expire, navigate }: {
       return
     }
     const request = new AbortController()
-    void Promise.all([api.review(id, request.signal), api.products(request.signal)]).then(([loaded, page]) => {
+    void Promise.all([api.review(id, request.signal), api.products(request.signal, undefined, 100)]).then(([loaded, page]) => {
       if (request.signal.aborted) return
       setReview(loaded)
       setProducts(page.items)
+      setProductsCursor(page.nextCursor ?? null)
       setProductId(loaded.productId ?? '')
       setLoading(false)
     }, (error) => {
@@ -602,15 +746,37 @@ function ReviewDetail({ id, client, expire, navigate }: {
     return () => request.abort()
   }, [api, id])
 
+  async function moreProducts() {
+    if (!productsCursor || pending) return
+    setPending(true)
+    setNotice('')
+    try {
+      const page = await api.products(new AbortController().signal, productsCursor, 100)
+      setProducts((current) => [...current, ...page.items])
+      setProductsCursor(page.nextCursor ?? null)
+    } catch (error) {
+      setNotice(explainError(error, 'Não foi possível carregar mais produtos.'))
+    } finally {
+      setPending(false)
+    }
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!review || pending || !reason.trim()) return
     const unitCount = Number(units)
-    if (decision === 'approve' && review.kind === 'identity' && (!isObjectId(productId) || !Number.isInteger(unitCount) || unitCount < 1)) return
+    const identity = decision === 'approve' && review.kind === 'identity'
+    if (identity && !isObjectId(productId)) {
+      setNotice('Selecione um produto válido para aprovar a identidade.')
+      return
+    }
+    if (identity && (!Number.isInteger(unitCount) || unitCount < 1)) {
+      setNotice('Informe um número inteiro positivo de unidades.')
+      return
+    }
     setPending(true)
     setNotice('')
     try {
-      const identity = decision === 'approve' && review.kind === 'identity'
       setReview(await api.decide(id, {
         decision,
         reason: reason.trim(),
@@ -644,8 +810,9 @@ function ReviewDetail({ id, client, expire, navigate }: {
             <dl className="facts">
               <dt>Situação</dt><dd>{label(review.status)}</dd>
               <dt>Motivo</dt><dd>{review.reason}</dd>
-              <dt>Oferta</dt><dd>{review.offerId}</dd>
+              <dt>Oferta</dt><dd><a className="linkish" href={`${operationsPath}/offers/${review.offerId}`} onClick={navigate}>{review.offerId}</a></dd>
               {review.productId && <><dt>Produto</dt><dd>{review.productId}</dd></>}
+              {review.observationId && <><dt>Observação</dt><dd>{review.observationId}</dd></>}
               {review.collectedAt && <><dt>Coletado em</dt><dd>{formatDate(review.collectedAt)}</dd></>}
               {review.decidedAt && <><dt>Decidido em</dt><dd>{formatDate(review.decidedAt)}</dd></>}
               {review.publicationEffect && <><dt>Publicação</dt><dd>{label(review.publicationEffect)}</dd></>}
@@ -674,6 +841,9 @@ function ReviewDetail({ id, client, expire, navigate }: {
                       {products.map((product) => <option key={product.id} value={product.id}>{catalogLabel(product)}</option>)}
                     </select>
                   </label>
+                  {productsCursor && (
+                    <button type="button" className="btn ghost" disabled={pending} onClick={() => void moreProducts()}>Carregar mais produtos</button>
+                  )}
                   <label className="field" htmlFor="decision-method">
                     Evidência
                     <select id="decision-method" value={method} disabled={pending} onChange={(event) => setMethod(event.target.value as 'gtin' | 'brand_model')}>
@@ -702,10 +872,133 @@ function ReviewDetail({ id, client, expire, navigate }: {
   )
 }
 
-function JobSummary({ job }: { job: CollectionJob }) {
+function JobLookup({ initialId, client, expire, navigate, goTo }: {
+  initialId?: string
+  client: Keycloak
+  expire: () => void
+  navigate: (event: MouseEvent<HTMLAnchorElement>) => void
+  goTo: (path: string) => void
+}) {
+  const api = useMemo(() => operationsAPI(client, expire), [client, expire])
+  const [inputId, setInputId] = useState(initialId ?? '')
+  const [job, setJob] = useState<CollectionJob | null>(null)
+  const [loading, setLoading] = useState(Boolean(initialId))
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    setInputId(initialId ?? '')
+    if (!initialId) {
+      setJob(null)
+      setLoading(false)
+      setNotice('')
+      return
+    }
+    if (!isRequestKey(initialId)) {
+      setJob(null)
+      setLoading(false)
+      setNotice('Informe um UUID válido de job.')
+      return
+    }
+    const request = new AbortController()
+    setLoading(true)
+    setNotice('')
+    void api.job(initialId, request.signal).then((loaded) => {
+      if (request.signal.aborted) return
+      setJob(loaded)
+      setLoading(false)
+    }, (error) => {
+      if (request.signal.aborted) return
+      setJob(null)
+      setNotice(explainError(error, 'Não foi possível carregar o job.'))
+      setLoading(false)
+    })
+    return () => request.abort()
+  }, [api, initialId])
+
+  const jobId = job?.id
+  const jobStatus = job?.status
+
+  useEffect(() => {
+    if (!jobId || !jobStatus || !activeJobStatuses.has(jobStatus)) return
+    const request = new AbortController()
+    const timer = window.setInterval(() => {
+      void api.job(jobId, request.signal).then((next) => {
+        if (!request.signal.aborted) setJob(next)
+      }, () => undefined)
+    }, 3000)
+    return () => {
+      request.abort()
+      window.clearInterval(timer)
+    }
+  }, [api, jobId, jobStatus])
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const trimmed = inputId.trim().toLowerCase()
+    if (!isRequestKey(trimmed)) {
+      setNotice('Informe um UUID válido de job.')
+      return
+    }
+    setNotice('')
+    goTo(`${operationsPath}/jobs/${trimmed}`)
+  }
+
+  async function refresh() {
+    if (!jobId || loading) return
+    setLoading(true)
+    setNotice('')
+    try {
+      setJob(await api.job(jobId, new AbortController().signal))
+    } catch (error) {
+      setNotice(explainError(error, 'Não foi possível atualizar o job.'))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <div aria-busy={loading}>
+      {notice && <p className="form-error" role="alert">{notice}</p>}
+      <form className="panel stack" onSubmit={submit}>
+        <h2>Consultar job</h2>
+        <label className="field" htmlFor="job-id">
+          UUID do job
+          <input id="job-id" required value={inputId} disabled={loading} onChange={(event) => setInputId(event.target.value)} />
+        </label>
+        <button className="btn" type="submit" disabled={loading || !inputId.trim()}>Consultar</button>
+      </form>
+      {loading && <p role="status">Carregando job…</p>}
+      {job && (
+        <section className="panel">
+          <h2>Job {job.id}</h2>
+          <dl className="facts">
+            <dt>Operação</dt><dd>{job.operation}</dd>
+            <dt>Situação</dt><dd>{label(job.status)}</dd>
+            <dt>Tentativas</dt><dd>{job.attemptCount}</dd>
+            {job.sourceId && <><dt>Fonte</dt><dd>{job.sourceId}</dd></>}
+            {job.offerId && <><dt>Oferta</dt><dd><a className="linkish" href={`${operationsPath}/offers/${job.offerId}`} onClick={navigate}>{job.offerId}</a></dd></>}
+            {job.outcome && <><dt>Resultado</dt><dd>{job.outcome}</dd></>}
+            {job.reason && <><dt>Motivo</dt><dd>{job.reason}</dd></>}
+            {job.collectedAt && <><dt>Coletado em</dt><dd>{formatDate(job.collectedAt)}</dd></>}
+            {job.retryAt && <><dt>Retoma em</dt><dd>{formatDate(job.retryAt)}</dd></>}
+            {job.counts && <><dt>Descoberta</dt><dd>novas {job.counts.new}, repetidas {job.counts.duplicate}, recusadas {job.counts.denied}</dd></>}
+          </dl>
+          <div className="actions">
+            <button type="button" className="btn ghost" disabled={loading} onClick={() => void refresh()}>Atualizar status</button>
+          </div>
+        </section>
+      )}
+    </div>
+  )
+}
+
+function JobSummary({ job, navigate }: {
+  job: CollectionJob
+  navigate: (event: MouseEvent<HTMLAnchorElement>) => void
+}) {
   return (
     <span>
-      {label(job.status)}
+      <a className="linkish" href={`${operationsPath}/jobs/${job.id}`} onClick={navigate}>{label(job.status)}</a>
       {job.outcome ? ` · ${job.outcome}` : ''}
       {job.reason ? ` · ${job.reason}` : ''}
       {job.counts ? ` · novas ${job.counts.new}, repetidas ${job.counts.duplicate}, recusadas ${job.counts.denied}` : ''}

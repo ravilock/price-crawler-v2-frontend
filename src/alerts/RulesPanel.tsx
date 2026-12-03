@@ -16,6 +16,7 @@ export function RulesPanel({ client, expire, monitoringId }: {
 }) {
   const api = useMemo(() => alertAPI(client, expire), [client, expire])
   const [rules, setRules] = useState<Rule[]>([])
+  const [selected, setSelected] = useState<Rule | null>(null)
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
@@ -61,6 +62,25 @@ export function RulesPanel({ client, expire, monitoringId }: {
     }
   }
 
+  async function inspect(ruleId: string) {
+    if (pending) return
+    if (selected?.id === ruleId) {
+      setSelected(null)
+      return
+    }
+    setPending(true)
+    setNotice('')
+    try {
+      const detail = await api.rule(monitoringId, ruleId, new AbortController().signal)
+      setSelected(detail)
+      setRules((current) => current.map((item) => item.id === detail.id ? detail : item))
+    } catch (error) {
+      setNotice(explainError(error, 'Não foi possível carregar os detalhes da regra.'))
+    } finally {
+      setPending(false)
+    }
+  }
+
   async function remove(rule: Rule) {
     if (pending) return
     setPending(true)
@@ -68,6 +88,7 @@ export function RulesPanel({ client, expire, monitoringId }: {
     try {
       await api.deleteRule(monitoringId, rule.id, new AbortController().signal)
       setRules((current) => current.filter((item) => item.id !== rule.id))
+      if (selected?.id === rule.id) setSelected(null)
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível excluir a regra.'))
     } finally {
@@ -107,10 +128,30 @@ export function RulesPanel({ client, expire, monitoringId }: {
               <span className={rule.armed ? 'status success' : 'status pending'}>{rule.armed ? 'Armada' : 'Aguardando'}</span>
               {rule.referencePriceCents != null && <span className="muted">Referência {formatCents(rule.referencePriceCents)}</span>}
               {rule.lastNotifiedAt && <time dateTime={rule.lastNotifiedAt}>Último aviso {formatDate(rule.lastNotifiedAt)}</time>}
+              <button type="button" className="btn ghost" disabled={pending} onClick={() => void inspect(rule.id)}>
+                {selected?.id === rule.id ? 'Fechar' : 'Detalhes'}
+              </button>
               <button type="button" className="btn ghost" disabled={pending} onClick={() => void remove(rule)}>Excluir</button>
             </li>
           ))}
         </ul>
+      )}
+      {selected && (
+        <div className="panel">
+          <h4>Detalhes da regra</h4>
+          <dl className="facts">
+            <dt>Identificador</dt><dd>{selected.id}</dd>
+            <dt>Tipo</dt><dd>{typeLabel[selected.type] ?? selected.type}</dd>
+            <dt>Situação</dt><dd>{selected.armed ? 'Armada' : 'Aguardando'}</dd>
+            {selected.targetPriceCents != null && <><dt>Preço alvo</dt><dd>{formatCents(selected.targetPriceCents)}</dd></>}
+            {selected.referencePriceCents != null && <><dt>Preço de referência</dt><dd>{formatCents(selected.referencePriceCents)}</dd></>}
+            {selected.referenceAt && <><dt>Referência em</dt><dd>{formatDate(selected.referenceAt)}</dd></>}
+            {selected.lastNotifiedAt && <><dt>Último aviso</dt><dd>{formatDate(selected.lastNotifiedAt)}</dd></>}
+            <dt>Período iniciado em</dt><dd>{formatDate(selected.periodStartedAt)}</dd>
+            <dt>Criada em</dt><dd>{formatDate(selected.createdAt)}</dd>
+            <dt>Atualizada em</dt><dd>{formatDate(selected.updatedAt)}</dd>
+          </dl>
+        </div>
       )}
     </section>
   )

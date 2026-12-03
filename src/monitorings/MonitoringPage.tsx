@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent }
 import type Keycloak from 'keycloak-js'
 import { RulesPanel } from '../alerts/RulesPanel'
 import { monitoringsPath } from '../auth/guards'
-import { monitoringAPI, MonitoringAPIError, type Monitoring, type Product } from './api'
+import { APIError, explainError } from '../http/client'
+import { monitoringAPI, type Monitoring, type Product } from './api'
 
 type View =
   | { kind: 'loading' }
@@ -49,9 +50,9 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
         }
       } catch (error) {
         if (!request.signal.aborted) {
-          setView(error instanceof MonitoringAPIError && error.status === 404
+          setView(error instanceof APIError && error.status === 404
             ? { kind: 'missing' }
-            : { kind: 'error', message: 'Não foi possível carregar os monitoramentos.' })
+            : { kind: 'error', message: explainError(error, 'Não foi possível carregar os monitoramentos.') || 'Não foi possível carregar os monitoramentos.' })
         }
       }
     }
@@ -74,7 +75,7 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
       await run(signal)
     } catch (error) {
       if (signal.aborted) return
-      const status = error instanceof MonitoringAPIError ? error.status : 0
+      const status = error instanceof APIError ? error.status : 0
       if (status === 409) {
         setNotice('Você já monitora este produto.')
       } else if (status === 404) {
@@ -82,7 +83,7 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
         refresh()
       } else if (status !== 401) {
         if (status >= 400 && status < 500) {
-          setNotice('A alteração do monitoramento foi recusada.')
+          setNotice(explainError(error, 'A alteração do monitoramento foi recusada.'))
         } else {
           setNotice('Não foi possível confirmar o resultado. Confira a lista atualizada antes de tentar de novo.')
           refresh()
