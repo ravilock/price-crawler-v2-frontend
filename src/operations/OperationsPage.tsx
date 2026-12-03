@@ -322,6 +322,102 @@ function Offers({ client, expire, navigate, goTo }: {
   )
 }
 
+type OperatorProduct = CatalogProduct & { gtin?: string }
+
+function normalizeSearch(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+}
+
+function ProductSearchPicker({ id, products, value, disabled, hasMore, onSelect, onLoadMore }: {
+  id: string
+  products: OperatorProduct[]
+  value: string
+  disabled: boolean
+  hasMore: boolean
+  onSelect: (productId: string) => void
+  onLoadMore: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const selected = products.find((product) => product.id === value)
+  const trimmed = query.trim()
+
+  const matches = useMemo(() => {
+    if (!trimmed) return products.slice(0, 50)
+    const needle = normalizeSearch(trimmed)
+    return products.filter((product) => {
+      const haystack = normalizeSearch([
+        product.title,
+        product.brand,
+        product.model,
+        product.gtin,
+        product.variant?.description,
+        product.packaging?.description,
+        product.id,
+      ].filter(Boolean).join(' '))
+      return haystack.includes(needle)
+    }).slice(0, 50)
+  }, [products, trimmed])
+
+  return (
+    <div className="picker">
+      <label className="field" htmlFor={id}>
+        Produto
+        <input
+          id={id}
+          type="search"
+          placeholder="Buscar por nome, marca, modelo ou GTIN…"
+          value={query}
+          disabled={disabled}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </label>
+      {selected ? (
+        <div className="picker-selected">
+          <div className="picker-selected-info">
+            <strong>{catalogLabel(selected)}</strong>
+            <span className="muted">
+              {[selected.brand, selected.model, selected.gtin ? `GTIN ${selected.gtin}` : ''].filter(Boolean).join(' · ') || selected.id}
+            </span>
+          </div>
+          <button type="button" className="btn ghost" disabled={disabled} onClick={() => onSelect('')}>Trocar</button>
+        </div>
+      ) : (
+        <>
+          {matches.length === 0 ? (
+            <p className="muted">
+              {products.length === 0 ? 'Nenhum produto cadastrado.' : `Nenhum produto encontrado para "${trimmed}".`}
+            </p>
+          ) : (
+            <ul className="picker-results" aria-label="Produtos encontrados">
+              {matches.map((product) => (
+                <li key={product.id}>
+                  <button
+                    type="button"
+                    className="picker-option"
+                    aria-pressed={product.id === value}
+                    disabled={disabled}
+                    onClick={() => { onSelect(product.id); setQuery('') }}
+                  >
+                    <strong>{catalogLabel(product)}</strong>
+                    <span>
+                      {[product.brand, product.model, product.gtin ? `GTIN ${product.gtin}` : ''].filter(Boolean).join(' · ') || product.id}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {hasMore && (
+            <button type="button" className="btn ghost" disabled={disabled} onClick={onLoadMore}>
+              Carregar mais produtos
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
 function OfferDetail({ id, client, expire, navigate }: {
   id: string
   client: Keycloak
@@ -330,7 +426,7 @@ function OfferDetail({ id, client, expire, navigate }: {
 }) {
   const api = useMemo(() => operationsAPI(client, expire), [client, expire])
   const [offer, setOffer] = useState<OperatorOffer | null>(null)
-  const [products, setProducts] = useState<CatalogProduct[]>([])
+  const [products, setProducts] = useState<OperatorProduct[]>([])
   const [productsCursor, setProductsCursor] = useState<string | null>(null)
   const [collection, setCollection] = useState<CollectionResult | null>(null)
   const [job, setJob] = useState<CollectionJob | null>(null)
@@ -474,16 +570,15 @@ function OfferDetail({ id, client, expire, navigate }: {
           </section>
           <form className="panel stack" onSubmit={link}>
             <h2>Ligar ao produto</h2>
-            <label className="field" htmlFor="link-product">
-              Produto
-              <select id="link-product" required value={productId} disabled={pending} onChange={(event) => setProductId(event.target.value)}>
-                <option value="">Selecione um produto</option>
-                {products.map((product) => <option key={product.id} value={product.id}>{catalogLabel(product)}</option>)}
-              </select>
-            </label>
-            {productsCursor && (
-              <button type="button" className="btn ghost" disabled={pending} onClick={() => void moreProducts()}>Carregar mais produtos</button>
-            )}
+            <ProductSearchPicker
+              id="link-product"
+              products={products}
+              value={productId}
+              disabled={pending}
+              hasMore={Boolean(productsCursor)}
+              onSelect={setProductId}
+              onLoadMore={() => void moreProducts()}
+            />
             <label className="field" htmlFor="link-method">
               Evidência
               <select id="link-method" value={method} disabled={pending} onChange={(event) => setMethod(event.target.value as 'gtin' | 'brand_model')}>
@@ -706,7 +801,7 @@ function ReviewDetail({ id, client, expire, navigate }: {
 }) {
   const api = useMemo(() => operationsAPI(client, expire), [client, expire])
   const [review, setReview] = useState<Review | null>(null)
-  const [products, setProducts] = useState<CatalogProduct[]>([])
+  const [products, setProducts] = useState<OperatorProduct[]>([])
   const [productsCursor, setProductsCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
@@ -834,16 +929,15 @@ function ReviewDetail({ id, client, expire, navigate }: {
               </label>
               {needsIdentity && (
                 <>
-                  <label className="field" htmlFor="decision-product">
-                    Produto
-                    <select id="decision-product" required value={productId} disabled={pending} onChange={(event) => setProductId(event.target.value)}>
-                      <option value="">Selecione um produto</option>
-                      {products.map((product) => <option key={product.id} value={product.id}>{catalogLabel(product)}</option>)}
-                    </select>
-                  </label>
-                  {productsCursor && (
-                    <button type="button" className="btn ghost" disabled={pending} onClick={() => void moreProducts()}>Carregar mais produtos</button>
-                  )}
+                  <ProductSearchPicker
+                    id="decision-product"
+                    products={products}
+                    value={productId}
+                    disabled={pending}
+                    hasMore={Boolean(productsCursor)}
+                    onSelect={setProductId}
+                    onLoadMore={() => void moreProducts()}
+                  />
                   <label className="field" htmlFor="decision-method">
                     Evidência
                     <select id="decision-method" value={method} disabled={pending} onChange={(event) => setMethod(event.target.value as 'gtin' | 'brand_model')}>
