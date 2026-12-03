@@ -1,5 +1,5 @@
 import Keycloak, { type KeycloakConfig } from 'keycloak-js'
-import { isMonitoringRoute } from './guards'
+import { isReturnPath } from './guards'
 
 type Profile = {
   id: string
@@ -36,7 +36,7 @@ function initSession() {
     })
     const returnPath = window.sessionStorage.getItem(returnPathKey)
     window.sessionStorage.removeItem(returnPathKey)
-    if (client.authenticated && returnPath && isMonitoringRoute(returnPath)) {
+    if (client.authenticated && returnPath && isReturnPath(returnPath)) {
       window.history.replaceState(null, '', returnPath)
       window.dispatchEvent(new PopStateEvent('popstate'))
     }
@@ -50,7 +50,7 @@ function callbackURL() {
 }
 
 export function hostedAction(client: Keycloak, action: 'login' | 'register' | 'logout', returnPath: string) {
-  if (action !== 'logout' && isMonitoringRoute(returnPath)) {
+  if (action !== 'logout' && isReturnPath(returnPath)) {
     window.sessionStorage.setItem(returnPathKey, returnPath)
   } else {
     window.sessionStorage.removeItem(returnPathKey)

@@ -1,13 +1,45 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 
 export const monitoringsPath = '/monitorings'
+export const catalogPath = '/catalog'
+export const notificationsPath = '/notifications'
+export const groupsPath = '/interest-groups'
+export const operationsPath = '/operations'
+
+export function isArea(pathname: string, path: string) {
+  return pathname === path || pathname.startsWith(path + '/')
+}
 
 export function isMonitoringRoute(pathname: string) {
-  return pathname === monitoringsPath || pathname.startsWith(monitoringsPath + '/')
+  return isArea(pathname, monitoringsPath)
+}
+
+export function isCatalogRoute(pathname: string) {
+  return isArea(pathname, catalogPath)
+}
+
+export function isNotificationsRoute(pathname: string) {
+  return isArea(pathname, notificationsPath)
+}
+
+export function isGroupsRoute(pathname: string) {
+  return isArea(pathname, groupsPath)
+}
+
+export function isOperationsRoute(pathname: string) {
+  return isArea(pathname, operationsPath)
+}
+
+export function isReturnPath(pathname: string) {
+  return pathname !== '/'
 }
 
 export function canManageMonitorings(roles: readonly string[]) {
   return roles.includes('entrepreneur')
+}
+
+export function canOperateCatalog(roles: readonly string[]) {
+  return roles.includes('manager') || roles.includes('admin')
 }
 
 const roleNames: Record<string, string> = {
@@ -55,9 +87,22 @@ export function ProfileNavigation({ roles, pathname, navigate }: {
   return (
     <nav className="side-nav" aria-label="Menu da conta">
       <a className="side-link" href="/" onClick={navigate} aria-current={pathname === '/' ? 'page' : undefined}>Início</a>
+      <a className="side-link" href={catalogPath} onClick={navigate} aria-current={isCatalogRoute(pathname) ? 'page' : undefined}>Catálogo</a>
       {canManageMonitorings(roles) && (
         <a className="side-link" href={monitoringsPath} onClick={navigate}
           aria-current={isMonitoringRoute(pathname) ? 'page' : undefined}>Monitoramentos</a>
+      )}
+      {canManageMonitorings(roles) && (
+        <a className="side-link" href={notificationsPath} onClick={navigate}
+          aria-current={isNotificationsRoute(pathname) ? 'page' : undefined}>Alertas</a>
+      )}
+      {canManageMonitorings(roles) && (
+        <a className="side-link" href={groupsPath} onClick={navigate}
+          aria-current={isGroupsRoute(pathname) ? 'page' : undefined}>Grupos</a>
+      )}
+      {canOperateCatalog(roles) && (
+        <a className="side-link" href={operationsPath} onClick={navigate}
+          aria-current={isOperationsRoute(pathname) ? 'page' : undefined}>Operação</a>
       )}
     </nav>
   )
@@ -65,7 +110,14 @@ export function ProfileNavigation({ roles, pathname, navigate }: {
 
 export function MonitoringGuard({ roles, children }: { roles: readonly string[]; children: ReactNode }) {
   if (!canManageMonitorings(roles)) {
-    return <p className="panel" role="alert">Acesso negado. Monitoramentos exigem o papel de empreendedor.</p>
+    return <p className="panel" role="alert">Acesso negado. Esta área exige o papel de empreendedor.</p>
+  }
+  return children
+}
+
+export function OperationGuard({ roles, children }: { roles: readonly string[]; children: ReactNode }) {
+  if (!canOperateCatalog(roles)) {
+    return <p className="panel" role="alert">Acesso negado. A operação do catálogo exige o papel de gestor ou administrador.</p>
   }
   return children
 }

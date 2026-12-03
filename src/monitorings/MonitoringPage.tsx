@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from 'react'
 import type Keycloak from 'keycloak-js'
+import { RulesPanel } from '../alerts/RulesPanel'
 import { monitoringsPath } from '../auth/guards'
 import { monitoringAPI, MonitoringAPIError, type Monitoring, type Product } from './api'
 
@@ -206,6 +207,7 @@ export function MonitoringPage({ pathname, client, expire, navigate, goTo }: {
           )}
         </div>
       ))}
+      {view.kind === 'ready' && id !== undefined && <RulesPanel client={client} expire={expire} monitoringId={id} />}
     </section>
   )
 }
