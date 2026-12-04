@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'react'
 import type Keycloak from 'keycloak-js'
 import { catalogPath, groupsPath } from '../auth/guards'
-import { catalogLabel, formatCents, formatDate, formatPrice, isObjectId, normalizeSearch } from '../format'
+import { catalogLabel, formatCents, formatDate, formatPrice, isObjectId } from '../format'
 import { groupAPI, type InterestGroup } from '../groups/api'
 import { APIError, explainError } from '../http/client'
 import { monitoringAPI } from '../monitorings/api'
-import { catalogAPI, type CatalogProduct, type Comparison, type HistoryEntry, type OfferSummary, type ProductImage } from './api'
+import { catalogAPI, type CatalogProduct, type Comparison, type HistoryEntry, type OfferSummary, type ProductImage, type StoreSummary } from './api'
 
 const detailPath = (id: string) => `${catalogPath}/${encodeURIComponent(id)}`
 const pageSizes = [12, 24, 48] as const
@@ -29,6 +29,14 @@ const paymentLabel: Record<string, string> = {
 function productImageSrc(image: ProductImage | null | undefined) {
   if (!image?.contentType || !image?.dataBase64) return null
   return `data:${image.contentType};base64,${image.dataBase64}`
+}
+
+// rfc3339 converts a datetime-local value to the UTC time the history read
+// expects. An empty or invalid value is omitted.
+function rfc3339(value: string) {
+  if (!value) return undefined
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed.toISOString()
 }
 
 type CatalogProps = {
@@ -67,26 +75,37 @@ export function CatalogPage({ pathname, navigate, client, expire, entrepreneur =
 
 function CatalogList({ navigate }: { navigate: (event: MouseEvent<HTMLAnchorElement>) => void }) {
   const [items, setItems] = useState<CatalogProduct[]>([])
+  const [stores, setStores] = useState<StoreSummary[]>([])
   const [pageSize, setPageSize] = useState<number>(12)
   const [cursors, setCursors] = useState<Array<string | undefined>>([undefined])
   const [pageIndex, setPageIndex] = useState(0)
   const [nextCursor, setNextCursor] = useState<string | null>(null)
-  const [search, setSearch] = useState('')
-  const [searchPage, setSearchPage] = useState(0)
-  const [allProducts, setAllProducts] = useState<CatalogProduct[] | null>(null)
+  const [q, setQ] = useState('')
+  const [brand, setBrand] = useState('')
+  const [store, setStore] = useState('')
+  const [availability, setAvailability] = useState('')
+  const [sort, setSort] = useState('title')
   const [loading, setLoading] = useState(true)
   const [notice, setNotice] = useState('')
 
-  const trimmedQuery = search.trim()
-  const searching = trimmedQuery.length > 0
   const currentCursor = cursors[pageIndex]
+  const hasFilters = q.trim() !== '' || brand.trim() !== '' || store !== '' || availability !== '' || sort !== 'title'
 
   useEffect(() => {
-    if (searching) return
+    const request = new AbortController()
+    void catalogAPI.stores(request.signal, undefined, 100).then((page) => {
+      if (!request.signal.aborted) setStores(page.items)
+    }, () => undefined)
+    return () => request.abort()
+  }, [])
+
+  useEffect(() => {
     const request = new AbortController()
     setLoading(true)
     setNotice('')
-    void catalogAPI.products(request.signal, currentCursor, pageSize).then((page) => {
+    void catalogAPI.products(request.signal, {
+      q: q.trim(), brand: brand.trim(), store, availability, sort, cursor: currentCursor, limit: pageSize,
+    }).then((page) => {
       if (request.signal.aborted) return
       setItems(page.items)
       setNextCursor(page.nextCursor ?? null)
@@ -97,96 +116,42 @@ function CatalogList({ navigate }: { navigate: (event: MouseEvent<HTMLAnchorElem
       setLoading(false)
     })
     return () => request.abort()
-  }, [searching, currentCursor, pageSize])
+  }, [q, brand, store, availability, sort, currentCursor, pageSize])
 
-  useEffect(() => {
-    if (!searching || allProducts !== null) return
-    const request = new AbortController()
-    setLoading(true)
-    setNotice('')
-    void (async () => {
-      try {
-        const collected: CatalogProduct[] = []
-        let cursor: string | undefined
-        for (let pages = 0; pages < 20; pages++) {
-          const page = await catalogAPI.products(request.signal, cursor, 100)
-          collected.push(...page.items)
-          if (!page.nextCursor) break
-          cursor = page.nextCursor
-        }
-        if (!request.signal.aborted) {
-          setAllProducts(collected)
-          setLoading(false)
-        }
-      } catch (error) {
-        if (!request.signal.aborted) {
-          setNotice(explainError(error, 'Não foi possível buscar produtos no catálogo.'))
-          setLoading(false)
-        }
-      }
-    })()
-    return () => request.abort()
-  }, [searching, allProducts])
-
-  const filteredProducts = useMemo(() => {
-    if (!searching || !allProducts) return []
-    const needle = normalizeSearch(trimmedQuery)
-    return allProducts.filter((product) => {
-      const haystack = normalizeSearch([
-        product.title,
-        product.brand,
-        product.model,
-        product.variant?.description,
-        product.packaging?.description,
-      ].filter(Boolean).join(' '))
-      return haystack.includes(needle)
-    })
-  }, [searching, allProducts, trimmedQuery])
-
-  const totalSearchPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize))
-  const safeSearchPage = Math.min(searchPage, totalSearchPages - 1)
-  const visibleItems = searching
-    ? filteredProducts.slice(safeSearchPage * pageSize, (safeSearchPage + 1) * pageSize)
-    : items
-
-  function changePageSize(nextSize: number) {
-    setPageSize(nextSize)
+  function resetToFirstPage() {
     setCursors([undefined])
     setPageIndex(0)
     setNextCursor(null)
-    setSearchPage(0)
   }
 
-  function changeSearch(value: string) {
-    setSearch(value)
-    setSearchPage(0)
+  function changeFilter(apply: () => void) {
+    apply()
+    resetToFirstPage()
+  }
+
+  function clearFilters() {
+    setQ('')
+    setBrand('')
+    setStore('')
+    setAvailability('')
+    setSort('title')
+    resetToFirstPage()
   }
 
   function prevPage() {
-    if (searching) {
-      setSearchPage((current) => Math.max(0, current - 1))
-    } else if (pageIndex > 0) {
-      setPageIndex((current) => current - 1)
-    }
+    if (pageIndex > 0) setPageIndex((current) => current - 1)
   }
 
   function nextPage() {
-    if (searching) {
-      if (safeSearchPage + 1 < totalSearchPages) setSearchPage(safeSearchPage + 1)
-    } else if (nextCursor) {
-      const nextIndex = pageIndex + 1
-      setCursors((current) => {
-        const updated = current.slice(0, nextIndex)
-        updated[nextIndex] = nextCursor
-        return updated
-      })
-      setPageIndex(nextIndex)
-    }
+    if (!nextCursor) return
+    const nextIndex = pageIndex + 1
+    setCursors((current) => {
+      const updated = current.slice(0, nextIndex)
+      updated[nextIndex] = nextCursor
+      return updated
+    })
+    setPageIndex(nextIndex)
   }
-
-  const hasPrev = searching ? safeSearchPage > 0 : pageIndex > 0
-  const hasNext = searching ? safeSearchPage + 1 < totalSearchPages : Boolean(nextCursor)
-  const displayPage = searching ? safeSearchPage + 1 : pageIndex + 1
 
   return (
     <section aria-busy={loading}>
@@ -200,37 +165,63 @@ function CatalogList({ navigate }: { navigate: (event: MouseEvent<HTMLAnchorElem
           <input
             id="catalog-search"
             type="search"
-            placeholder="Nome, marca, modelo ou embalagem…"
-            value={search}
-            onChange={(event) => changeSearch(event.target.value)}
+            placeholder="Nome, marca, modelo ou GTIN…"
+            value={q}
+            onChange={(event) => changeFilter(() => setQ(event.target.value))}
           />
+        </label>
+        <label className="field" htmlFor="catalog-brand">
+          Marca
+          <input id="catalog-brand" placeholder="Ex.: Marca" value={brand} onChange={(event) => changeFilter(() => setBrand(event.target.value))} />
+        </label>
+        <label className="field catalog-store-select" htmlFor="catalog-store">
+          Loja
+          <select id="catalog-store" value={store} onChange={(event) => changeFilter(() => setStore(event.target.value))}>
+            <option value="">Todas</option>
+            {stores.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+          </select>
+        </label>
+        <label className="field" htmlFor="catalog-availability">
+          Disponibilidade
+          <select id="catalog-availability" value={availability} onChange={(event) => changeFilter(() => setAvailability(event.target.value))}>
+            <option value="">Todas</option>
+            <option value="available">Disponível</option>
+            <option value="unavailable">Indisponível</option>
+            <option value="unknown">Desconhecido</option>
+          </select>
+        </label>
+        <label className="field" htmlFor="catalog-sort">
+          Ordenar
+          <select id="catalog-sort" value={sort} onChange={(event) => changeFilter(() => setSort(event.target.value))}>
+            <option value="title">Nome</option>
+            <option value="best_price">Menor preço</option>
+          </select>
         </label>
         <label className="field catalog-size" htmlFor="catalog-page-size">
           Por página
-          <select id="catalog-page-size" value={pageSize} onChange={(event) => changePageSize(Number(event.target.value))}>
+          <select id="catalog-page-size" value={pageSize} onChange={(event) => changeFilter(() => setPageSize(Number(event.target.value)))}>
             {pageSizes.map((size) => <option key={size} value={size}>{size}</option>)}
           </select>
         </label>
-        {searching && (
-          <button type="button" className="btn ghost" onClick={() => changeSearch('')}>Limpar busca</button>
+        {hasFilters && (
+          <button type="button" className="btn ghost" onClick={clearFilters}>Limpar filtros</button>
         )}
       </div>
       {notice && <p className="form-error" role="alert">{notice}</p>}
-      {loading && <p role="status">{searching ? 'Buscando produtos…' : 'Carregando produtos…'}</p>}
-      {!loading && visibleItems.length === 0 && !notice && (
+      {loading && <p role="status">Carregando produtos…</p>}
+      {!loading && items.length === 0 && !notice && (
         <div className="panel empty-state">
-          <p>{searching ? `Nenhum produto encontrado para "${trimmedQuery}".` : 'Nenhum produto publicado ainda.'}</p>
-          {searching && <button type="button" className="btn ghost" onClick={() => changeSearch('')}>Ver todos os produtos</button>}
+          <p>{hasFilters ? 'Nenhum produto encontrado com esses filtros.' : 'Nenhum produto publicado ainda.'}</p>
+          {hasFilters && <button type="button" className="btn ghost" onClick={clearFilters}>Ver todos os produtos</button>}
         </div>
       )}
-      {!loading && searching && filteredProducts.length > 0 && (
-        <p className="muted catalog-count">{filteredProducts.length} produto(s) encontrado(s)</p>
-      )}
-      {visibleItems.length > 0 && (
+      {items.length > 0 && (
         <ul className="catalog-grid">
-          {visibleItems.map((product) => {
+          {items.map((product) => {
             const src = productImageSrc(product.image)
             const brandModel = [product.brand, product.model].filter(Boolean).join(' · ')
+            const eligible = product.eligibleOfferCount ?? 0
+            const offers = product.offerCount ?? 0
             return (
               <li key={product.id} className="product-card">
                 <a className="product-card-link" href={detailPath(product.id)} onClick={navigate}>
@@ -251,6 +242,10 @@ function CatalogList({ navigate }: { navigate: (event: MouseEvent<HTMLAnchorElem
                         </span>
                       )}
                     </div>
+                    {product.bestPrice
+                      ? <span className="price">{formatPrice(product.bestPrice)}</span>
+                      : <span className="muted">Sem preço elegível</span>}
+                    <span className="muted">{eligible} de {offers} oferta(s) com preço elegível</span>
                   </div>
                 </a>
               </li>
@@ -258,13 +253,11 @@ function CatalogList({ navigate }: { navigate: (event: MouseEvent<HTMLAnchorElem
           })}
         </ul>
       )}
-      {(hasPrev || hasNext) && (
+      {items.length > 0 && (pageIndex > 0 || nextCursor) && (
         <nav className="pager" aria-label="Paginação do catálogo">
-          <button type="button" className="btn ghost" disabled={loading || !hasPrev} onClick={prevPage}>Anterior</button>
-          <span className="pager-status">
-            {searching ? `Página ${displayPage} de ${totalSearchPages}` : `Página ${displayPage}`}
-          </span>
-          <button type="button" className="btn" disabled={loading || !hasNext} onClick={nextPage}>Próxima</button>
+          <button type="button" className="btn ghost" disabled={loading || pageIndex === 0} onClick={prevPage}>Anterior</button>
+          <span className="pager-status">Página {pageIndex + 1}</span>
+          <button type="button" className="btn" disabled={loading || !nextCursor} onClick={nextPage}>Próxima</button>
         </nav>
       )}
     </section>
@@ -292,18 +285,23 @@ function CatalogDetail({ id, navigate, client, expire, entrepreneur, goTo }: {
 }) {
   const [comparison, setComparison] = useState<Comparison | null>(null)
   const [history, setHistory] = useState<HistoryEntry[]>([])
+  const [stores, setStores] = useState<StoreSummary[]>([])
   const [cursor, setCursor] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [historyLoading, setHistoryLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [notice, setNotice] = useState('')
+  const [offerId, setOfferId] = useState('')
+  const [store, setStore] = useState('')
+  const [availability, setAvailability] = useState('')
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
 
   useEffect(() => {
     const request = new AbortController()
-    void Promise.all([catalogAPI.compare(id, request.signal), catalogAPI.history(id, request.signal)]).then(([compared, page]) => {
+    void catalogAPI.compare(id, request.signal).then((compared) => {
       if (request.signal.aborted) return
       setComparison(compared)
-      setHistory(page.items)
-      setCursor(page.nextCursor ?? null)
       setLoading(false)
     }, (error) => {
       if (request.signal.aborted) return
@@ -313,12 +311,58 @@ function CatalogDetail({ id, navigate, client, expire, entrepreneur, goTo }: {
     return () => request.abort()
   }, [id])
 
+  useEffect(() => {
+    const request = new AbortController()
+    void catalogAPI.stores(request.signal, undefined, 100).then((page) => {
+      if (!request.signal.aborted) setStores(page.items)
+    }, () => undefined)
+    return () => request.abort()
+  }, [])
+
+  useEffect(() => {
+    const request = new AbortController()
+    setHistoryLoading(true)
+    setNotice('')
+    void catalogAPI.history(id, request.signal, {
+      offerId: offerId || undefined,
+      from: rfc3339(from),
+      to: rfc3339(to),
+      store: store || undefined,
+      availability: availability || undefined,
+    }).then((page) => {
+      if (request.signal.aborted) return
+      setHistory(page.items)
+      setCursor(page.nextCursor ?? null)
+      setHistoryLoading(false)
+    }, (error) => {
+      if (request.signal.aborted) return
+      setHistory([])
+      setCursor(null)
+      setNotice(explainError(error, 'Não foi possível carregar o histórico.'))
+      setHistoryLoading(false)
+    })
+    return () => request.abort()
+  }, [id, offerId, from, to, store, availability])
+
+  function changeHistoryFilter(apply: () => void) {
+    apply()
+    setHistory([])
+    setCursor(null)
+  }
+
   async function moreHistory() {
     if (!cursor || loadingMore) return
     setLoadingMore(true)
     setNotice('')
     try {
-      const page = await catalogAPI.history(id, new AbortController().signal, cursor)
+      const page = await catalogAPI.history(id, new AbortController().signal, {
+        offerId: offerId || undefined,
+        from: rfc3339(from),
+        to: rfc3339(to),
+        store: store || undefined,
+        availability: availability || undefined,
+        cursor,
+      })
       setHistory((current) => [...current, ...page.items])
       setCursor(page.nextCursor ?? null)
     } catch (error) {
@@ -398,8 +442,41 @@ function CatalogDetail({ id, navigate, client, expire, entrepreneur, goTo }: {
       {comparison && (
         <section className="panel">
           <h2>Histórico de preços</h2>
+          <div className="stack">
+            <label className="field" htmlFor="history-offer">
+              Oferta
+              <select id="history-offer" value={offerId} onChange={(event) => changeHistoryFilter(() => setOfferId(event.target.value))}>
+                <option value="">Todas</option>
+                {comparison.offers.map((offer) => <option key={offer.id} value={offer.id}>{offer.store}</option>)}
+              </select>
+            </label>
+            <label className="field" htmlFor="history-store">
+              Loja
+              <select id="history-store" value={store} onChange={(event) => changeHistoryFilter(() => setStore(event.target.value))}>
+                <option value="">Todas</option>
+                {stores.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+              </select>
+            </label>
+            <label className="field" htmlFor="history-availability">
+              Disponibilidade
+              <select id="history-availability" value={availability} onChange={(event) => changeHistoryFilter(() => setAvailability(event.target.value))}>
+                <option value="">Todas</option>
+                <option value="available">Disponível</option>
+                <option value="unavailable">Indisponível</option>
+                <option value="unknown">Desconhecido</option>
+              </select>
+            </label>
+            <label className="field" htmlFor="history-from">
+              De
+              <input id="history-from" type="datetime-local" value={from} onChange={(event) => changeHistoryFilter(() => setFrom(event.target.value))} />
+            </label>
+            <label className="field" htmlFor="history-to">
+              Até
+              <input id="history-to" type="datetime-local" value={to} onChange={(event) => changeHistoryFilter(() => setTo(event.target.value))} />
+            </label>
+          </div>
           <PriceChart history={history} />
-          {history.length === 0 ? <p>Nenhuma observação publicada.</p> : (
+          {historyLoading ? <p role="status">Carregando histórico…</p> : history.length === 0 ? <p>Nenhuma observação publicada.</p> : (
             <ul className="monitoring-list">
               {history.map((entry) => (
                 <li key={entry.observationId}>

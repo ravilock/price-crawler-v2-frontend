@@ -137,7 +137,7 @@ function GroupView({ id, client, expire, navigate, goTo }: {
       setNotice(explainError(error, 'Não foi possível carregar o grupo.'))
       setLoading(false)
     })
-    void catalogAPI.products(request.signal, undefined, 100).then((page) => {
+    void catalogAPI.products(request.signal, { limit: 100 }).then((page) => {
       if (request.signal.aborted) return
       setProducts(page.items)
       setProductsCursor(page.nextCursor ?? null)
@@ -150,7 +150,7 @@ function GroupView({ id, client, expire, navigate, goTo }: {
     setPending(true)
     setNotice('')
     try {
-      const page = await catalogAPI.products(new AbortController().signal, productsCursor, 100)
+      const page = await catalogAPI.products(new AbortController().signal, { cursor: productsCursor, limit: 100 })
       setProducts((current) => [...current, ...page.items])
       setProductsCursor(page.nextCursor ?? null)
     } catch (error) {

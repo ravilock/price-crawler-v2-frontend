@@ -31,6 +31,8 @@ export type Notification = {
   occurredAt: string
   readAt: string | null
   createdAt: string
+  productTitle?: string | null
+  storeName?: string | null
 }
 
 export type NotificationPage = { items: Notification[]; nextCursor?: string | null }

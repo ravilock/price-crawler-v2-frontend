@@ -54,18 +54,24 @@ export function roleLabel(role: string) {
 }
 
 export function useAppPath() {
-  const [pathname, setPathname] = useState(() => window.location.pathname)
+  const [location, setLocation] = useState(() => window.location.pathname + window.location.search)
 
   useEffect(() => {
-    const syncPath = () => setPathname(window.location.pathname)
+    const syncPath = () => setLocation(window.location.pathname + window.location.search)
     window.addEventListener('popstate', syncPath)
     return () => window.removeEventListener('popstate', syncPath)
   }, [])
 
+  // Keep pathname separate from the query string so route checks and path
+  // parsing never see filter parameters. A list view reads the search string.
+  const queryIndex = location.indexOf('?')
+  const pathname = queryIndex === -1 ? location : location.slice(0, queryIndex)
+  const search = queryIndex === -1 ? '' : location.slice(queryIndex)
+
   function goTo(nextPath: string) {
-    if (nextPath === pathname) return
+    if (nextPath === location) return
     window.history.pushState(null, '', nextPath)
-    setPathname(nextPath)
+    setLocation(nextPath)
   }
 
   function navigate(event: MouseEvent<HTMLAnchorElement>) {
@@ -73,10 +79,10 @@ export function useAppPath() {
         event.ctrlKey || event.shiftKey || event.altKey) return
 
     event.preventDefault()
-    goTo(event.currentTarget.pathname)
+    goTo(event.currentTarget.pathname + event.currentTarget.search)
   }
 
-  return { pathname, navigate, goTo }
+  return { pathname, search, navigate, goTo }
 }
 
 export function ProfileNavigation({ roles, pathname, navigate }: {

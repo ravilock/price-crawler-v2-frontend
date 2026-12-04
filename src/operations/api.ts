@@ -5,6 +5,7 @@ import { authorizedRequest } from '../http/client'
 export type OperatorSource = {
   id: string
   name: string
+  domain?: string
   category: string
   discoveryMode: string | null
   activeOfferLimit: number
@@ -48,6 +49,7 @@ export type CollectionJob = {
   reason?: string
   retryAt?: string
   collectedAt?: string
+  listedAt?: string
   counts?: { new: number; duplicate: number; denied: number }
 }
 
@@ -62,6 +64,21 @@ export type Review = {
   collectedAt?: string
   decidedAt?: string
   publicationEffect?: string
+}
+
+export type DashboardCount = {
+  count: number
+  detailPath: string
+}
+
+// OperatorDashboard is the operations summary. A selected status returns one
+// count entry; the other keys are absent.
+export type OperatorDashboard = {
+  asOf: string
+  freshOffers?: DashboardCount
+  expiredOffers?: DashboardCount
+  failedCollections?: DashboardCount
+  pendingReviews?: DashboardCount
 }
 
 type Page<T> = { items: T[]; nextCursor?: string | null }
@@ -118,8 +135,12 @@ export function operationsAPI(client: Pick<Keycloak, 'token'>, expire: () => voi
   return {
     sources: (signal: AbortSignal, cursor?: string, limit?: number) =>
       request<Page<OperatorSource>>(`${root}/sources${pageQuery(cursor, undefined, limit)}`, signal),
-    offers: (signal: AbortSignal, cursor?: string, limit?: number) =>
-      request<Page<OperatorOffer>>(`${root}/offers${pageQuery(cursor, undefined, limit)}`, signal),
+    offers: (signal: AbortSignal, filter: { q?: string; domain?: string; status?: string; freshness?: string; cursor?: string; limit?: number } = {}) =>
+      request<Page<OperatorOffer>>(`${root}/offers${pageQuery(filter.cursor, { q: filter.q ?? '', domain: filter.domain ?? '', status: filter.status ?? '', freshness: filter.freshness ?? '' }, filter.limit)}`, signal),
+    dashboard: (signal: AbortSignal, filter: { domain?: string; status?: string } = {}) =>
+      request<OperatorDashboard>(`${root}/dashboard${pageQuery(undefined, { domain: filter.domain ?? '', status: filter.status ?? '' })}`, signal),
+    jobs: (signal: AbortSignal, filter: { domain?: string; status?: string; operation?: string; cursor?: string; limit?: number } = {}) =>
+      request<Page<CollectionJob>>(`${root}/jobs${pageQuery(filter.cursor, { domain: filter.domain ?? '', status: filter.status ?? '', operation: filter.operation ?? '' }, filter.limit)}`, signal),
     offer: (id: string, signal: AbortSignal) =>
       request<OperatorOffer>(`${root}/offers/${encodeURIComponent(id)}`, signal),
     registerOffer: (sourceId: string, url: string, signal: AbortSignal) =>
@@ -138,12 +159,12 @@ export function operationsAPI(client: Pick<Keycloak, 'token'>, expire: () => voi
       request<{ offerId: string; status: string }>(`${root}/offers/${encodeURIComponent(id)}/reactivation`, signal, 'PUT', { reason }),
     discover: (sourceId: string, key: string, signal: AbortSignal) =>
       request<CollectionJob>(`${root}/sources/${encodeURIComponent(sourceId)}/discoveries`, signal, 'POST', undefined, { ...empty, 'Idempotency-Key': key }),
-    products: (signal: AbortSignal, cursor?: string, limit?: number) =>
-      request<Page<CatalogProduct & { gtin?: string }>>(`${root}/products${pageQuery(cursor, undefined, limit)}`, signal),
+    products: (signal: AbortSignal, filter: { q?: string; cursor?: string; limit?: number } = {}) =>
+      request<Page<CatalogProduct & { gtin?: string }>>(`${root}/products${pageQuery(filter.cursor, { q: filter.q ?? '' }, filter.limit)}`, signal),
     createProduct: (id: string, body: ProductInput, signal: AbortSignal) =>
       request<CatalogProduct & { gtin?: string }>(`${root}/products/${encodeURIComponent(id)}`, signal, 'PUT', body),
-    reviews: (signal: AbortSignal, filter: { kind?: string; status?: string; cursor?: string; limit?: number }) =>
-      request<Page<Review>>(`${root}/reviews${pageQuery(filter.cursor, { kind: filter.kind ?? '', status: filter.status ?? '' }, filter.limit)}`, signal),
+    reviews: (signal: AbortSignal, filter: { kind?: string; status?: string; domain?: string; cursor?: string; limit?: number }) =>
+      request<Page<Review>>(`${root}/reviews${pageQuery(filter.cursor, { kind: filter.kind ?? '', status: filter.status ?? '', domain: filter.domain ?? '' }, filter.limit)}`, signal),
     review: (id: string, signal: AbortSignal) =>
       request<Review>(`${root}/reviews/${encodeURIComponent(id)}`, signal),
     decide: (id: string, body: ReviewDecision, signal: AbortSignal) =>

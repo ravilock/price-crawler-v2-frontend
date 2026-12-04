@@ -14,7 +14,7 @@ export default function App() {
   const [session, setSession] = useState<SessionState>({ kind: 'starting' })
   const [actionPending, setActionPending] = useState(false)
   const [actionError, setActionError] = useState(false)
-  const { pathname, navigate, goTo } = useAppPath()
+  const { pathname, search, navigate, goTo } = useAppPath()
   const canOpenAccount = 'client' in session
   useEffect(() => watchSession(setSession), [])
 
@@ -49,7 +49,7 @@ export default function App() {
           </button>
         </aside>
         <div className="main">
-          <SignedInPage pathname={pathname} session={session} navigate={navigate} goTo={goTo} entrepreneur={entrepreneur} operator={operator} />
+          <SignedInPage pathname={pathname} search={search} session={session} navigate={navigate} goTo={goTo} entrepreneur={entrepreneur} operator={operator} />
           {actionError && <p role="alert">A página da conta não pôde ser aberta. Tente de novo.</p>}
         </div>
       </div>
@@ -155,8 +155,9 @@ function protectedMessage(pathname: string) {
   return ''
 }
 
-function SignedInPage({ pathname, session, navigate, goTo, entrepreneur, operator }: {
+function SignedInPage({ pathname, search, session, navigate, goTo, entrepreneur, operator }: {
   pathname: string
+  search: string
   session: Extract<SessionState, { kind: 'signed-in' }>
   navigate: (event: MouseEvent<HTMLAnchorElement>) => void
   goTo: (path: string) => void
@@ -190,7 +191,7 @@ function SignedInPage({ pathname, session, navigate, goTo, entrepreneur, operato
   if (isOperationsRoute(pathname)) {
     return (
       <OperationGuard roles={session.profile.roles} navigate={navigate}>
-        <OperationsPage pathname={pathname} client={session.client} expire={session.expire} navigate={navigate} goTo={goTo} />
+        <OperationsPage pathname={pathname} search={search} client={session.client} expire={session.expire} navigate={navigate} goTo={goTo} />
       </OperationGuard>
     )
   }

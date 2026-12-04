@@ -110,7 +110,9 @@ function NotificationsList({ client, expire, navigate }: {
       const updated = await api.markRead(notification.id, new AbortController().signal)
       setItems((current) => unreadOnly
         ? current.filter((item) => item.id !== updated.id)
-        : current.map((item) => item.id === updated.id ? updated : item))
+        : current.map((item) => item.id === updated.id
+          ? { ...updated, productTitle: updated.productTitle ?? item.productTitle, storeName: updated.storeName ?? item.storeName }
+          : item))
       setSelected((current) => current.filter((item) => item !== updated.id))
       setNotice('Alerta marcado como lido.')
       setNoticeError(false)
@@ -183,7 +185,7 @@ function NotificationsList({ client, expire, navigate }: {
       {items.length > 0 && (
         <ul className="monitoring-list panel">
           {items.map((item) => {
-            const productName = productNames[item.productId] ?? 'Produto não identificado'
+            const productName = item.productTitle || productNames[item.productId] || 'Produto não identificado'
             return (
               <li key={item.id}>
                 {!item.readAt && (
@@ -196,6 +198,7 @@ function NotificationsList({ client, expire, navigate }: {
                   />
                 )}
                 <a href={detailPath(item.id)} onClick={navigate}>{productName}</a>
+                {item.storeName && <span className="muted">{item.storeName}</span>}
                 <span className="muted">{typeLabel[item.ruleType] ?? item.ruleType}</span>
                 <span className="price">{formatCents(item.bestPriceCents)}</span>
                 {item.previousPriceCents != null && <span className="muted">Antes {formatCents(item.previousPriceCents)}</span>}
@@ -245,7 +248,10 @@ function NotificationDetail({ id, client, expire, navigate }: {
     setPending(true)
     setNotice('')
     try {
-      setItem(await api.markRead(item.id, new AbortController().signal))
+      const updated = await api.markRead(item.id, new AbortController().signal)
+      // The read update keeps its existing response, so preserve the labels
+      // from the detail read.
+      setItem({ ...updated, productTitle: updated.productTitle ?? item.productTitle, storeName: updated.storeName ?? item.storeName })
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível marcar o alerta como lido.'))
     } finally {
@@ -270,7 +276,8 @@ function NotificationDetail({ id, client, expire, navigate }: {
             {item.targetPriceCents != null && <><dt>Preço alvo</dt><dd>{formatCents(item.targetPriceCents)}</dd></>}
             <dt>Ocorrido em</dt><dd><time dateTime={item.occurredAt}>{formatDate(item.occurredAt)}</time></dd>
             <dt>Criado em</dt><dd><time dateTime={item.createdAt}>{formatDate(item.createdAt)}</time></dd>
-            <dt>Produto</dt><dd><a className="linkish" href={`${catalogPath}/${encodeURIComponent(item.productId)}`} onClick={navigate}>{item.productId}</a></dd>
+            <dt>Produto</dt><dd><a className="linkish" href={`${catalogPath}/${encodeURIComponent(item.productId)}`} onClick={navigate}>{item.productTitle || 'Produto não identificado'}</a></dd>
+            <dt>Loja</dt><dd>{item.storeName || 'Loja não informada'}</dd>
             <dt>Monitoramento</dt><dd><a className="linkish" href={`${monitoringsPath}/${encodeURIComponent(item.monitoringId)}`} onClick={navigate}>{item.monitoringId}</a></dd>
             <dt>Regra</dt><dd>{item.ruleId}</dd>
             <dt>Oferta causadora</dt><dd>{item.causeOfferId}</dd>
