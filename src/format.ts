@@ -42,3 +42,7 @@ export function isRequestKey(value: string) {
 export function catalogLabel(product: { title: string; variant?: { description?: string }; packaging?: { description?: string } }) {
   return [product.title, product.variant?.description, product.packaging?.description].filter(Boolean).join(' · ')
 }
+
+export function normalizeSearch(value: string) {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+}

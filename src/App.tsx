@@ -1,9 +1,8 @@
 import { useEffect, useState, type MouseEvent } from 'react'
 import { NotificationsPage } from './alerts/NotificationsPage'
 import {
-  catalogPath, groupsPath, isCatalogRoute, isGroupsRoute, isMonitoringRoute, isNotificationsRoute,
-  isOperationsRoute, MonitoringGuard, monitoringsPath, notificationsPath, OperationGuard,
-  operationsPath, ProfileNavigation, roleLabel, useAppPath,
+  catalogPath, isCatalogRoute, isGroupsRoute, isMonitoringRoute, isNotificationsRoute,
+  isOperationsRoute, MonitoringGuard, OperationGuard, ProfileNavigation, roleLabel, useAppPath,
 } from './auth/guards'
 import { hostedAction, watchSession, type SessionState } from './auth/session'
 import { CatalogPage } from './catalog/CatalogPage'
@@ -60,7 +59,7 @@ export default function App() {
   if (isCatalogRoute(pathname)) {
     return (
       <>
-        <PublicBar actionPending={actionPending} canOpenAccount={canOpenAccount} navigate={navigate} openHostedPage={openHostedPage} />
+        <PublicBar pathname={pathname} actionPending={actionPending} canOpenAccount={canOpenAccount} navigate={navigate} openHostedPage={openHostedPage} />
         <div className="public-main">
           <CatalogPage pathname={pathname} navigate={navigate} />
         </div>
@@ -70,14 +69,14 @@ export default function App() {
 
   return (
     <>
-      <PublicBar actionPending={actionPending} canOpenAccount={canOpenAccount} navigate={navigate} openHostedPage={openHostedPage} />
+      <PublicBar pathname={pathname} actionPending={actionPending} canOpenAccount={canOpenAccount} navigate={navigate} openHostedPage={openHostedPage} />
       <div className="auth-stage">
         <section className="auth-card">
           <aside className="auth-aside">
             <div>
               <p className="auth-brand">Precifica</p>
               <h1>Compare preços do mercado local e acompanhe o que você monitora.</h1>
-              <p>Entrar e criar conta abrem a página de identidade do projeto. O papel de administrador não é criado neste cadastro.</p>
+              <p>Veja as ofertas publicadas perto de você e receba um aviso quando o preço cair.</p>
               <div className="auth-bars" aria-hidden="true">
                 <span style={{ height: '38%' }} />
                 <span style={{ height: '58%' }} />
@@ -106,6 +105,7 @@ export default function App() {
                   <div className="stack">
                     <button type="button" className="btn" disabled={actionPending} onClick={() => void openHostedPage('login')}>Entrar</button>
                     <button type="button" className="btn ghost" disabled={actionPending} onClick={() => void openHostedPage('register')}>Criar conta</button>
+                    <a className="btn ghost" href={catalogPath} onClick={navigate}>Explorar catálogo público</a>
                   </div>
                 </>
               )}
@@ -128,7 +128,8 @@ export default function App() {
   )
 }
 
-function PublicBar({ actionPending, canOpenAccount, navigate, openHostedPage }: {
+function PublicBar({ pathname, actionPending, canOpenAccount, navigate, openHostedPage }: {
+  pathname: string
   actionPending: boolean
   canOpenAccount: boolean
   navigate: (event: MouseEvent<HTMLAnchorElement>) => void
@@ -136,9 +137,9 @@ function PublicBar({ actionPending, canOpenAccount, navigate, openHostedPage }: 
 }) {
   return (
     <header className="topbar">
-      <span>Precifica</span>
+      <a href={catalogPath} onClick={navigate} className="brand-link">Precifica</a>
       <nav className="topbar-links" aria-label="Acesso">
-        <a className="pill" href={catalogPath} onClick={navigate}>Catálogo</a>
+        <a className="pill" href={catalogPath} onClick={navigate} aria-current={isCatalogRoute(pathname) ? 'page' : undefined}>Catálogo</a>
         <button type="button" className="pill" disabled={actionPending || !canOpenAccount} onClick={() => void openHostedPage('login')}>Entrar</button>
         <button type="button" className="pill" disabled={actionPending || !canOpenAccount} onClick={() => void openHostedPage('register')}>Criar conta</button>
       </nav>
@@ -162,31 +163,33 @@ function SignedInPage({ pathname, session, navigate, goTo, entrepreneur, operato
   entrepreneur: boolean
   operator: boolean
 }) {
-  if (isCatalogRoute(pathname)) return <CatalogPage pathname={pathname} navigate={navigate} />
+  if (isCatalogRoute(pathname)) {
+    return <CatalogPage pathname={pathname} navigate={navigate} client={session.client} expire={session.expire} entrepreneur={entrepreneur} goTo={goTo} />
+  }
   if (isMonitoringRoute(pathname)) {
     return (
-      <MonitoringGuard roles={session.profile.roles}>
+      <MonitoringGuard roles={session.profile.roles} navigate={navigate}>
         <MonitoringPage key={pathname} pathname={pathname} client={session.client} expire={session.expire} navigate={navigate} goTo={goTo} />
       </MonitoringGuard>
     )
   }
   if (isNotificationsRoute(pathname)) {
     return (
-      <MonitoringGuard roles={session.profile.roles}>
+      <MonitoringGuard roles={session.profile.roles} navigate={navigate}>
         <NotificationsPage pathname={pathname} client={session.client} expire={session.expire} navigate={navigate} />
       </MonitoringGuard>
     )
   }
   if (isGroupsRoute(pathname)) {
     return (
-      <MonitoringGuard roles={session.profile.roles}>
+      <MonitoringGuard roles={session.profile.roles} navigate={navigate}>
         <GroupsPage pathname={pathname} client={session.client} expire={session.expire} navigate={navigate} goTo={goTo} />
       </MonitoringGuard>
     )
   }
   if (isOperationsRoute(pathname)) {
     return (
-      <OperationGuard roles={session.profile.roles}>
+      <OperationGuard roles={session.profile.roles} navigate={navigate}>
         <OperationsPage pathname={pathname} client={session.client} expire={session.expire} navigate={navigate} goTo={goTo} />
       </OperationGuard>
     )
@@ -201,21 +204,14 @@ function SignedInPage({ pathname, session, navigate, goTo, entrepreneur, operato
         <h2>Sua conta</h2>
         <ul className="role-list">
           {session.profile.roles.map((role) => (
-            <li key={role}>
-              <strong>{roleLabel(role)}</strong>
-              <small>{role}</small>
-            </li>
+            <li key={role}><strong>{roleLabel(role)}</strong></li>
           ))}
         </ul>
+        <p>Use o menu lateral para abrir o catálogo, os monitoramentos, os alertas, os grupos ou a operação.</p>
         <p>O catálogo público compara os preços publicados.</p>
         {entrepreneur && <p>Você pode monitorar produtos, criar alertas e organizar grupos de interesse.</p>}
         {operator && <p>Você cadastra ofertas, pede coletas e descobertas e decide as revisões.</p>}
-        {!entrepreneur && <p>Monitoramentos, alertas e grupos ficam com a conta de empreendedor.</p>}
-        <p><a className="linkish" href={catalogPath} onClick={navigate}>Abrir catálogo</a></p>
-        {entrepreneur && <p><a className="linkish" href={monitoringsPath} onClick={navigate}>Abrir monitoramentos</a></p>}
-        {entrepreneur && <p><a className="linkish" href={notificationsPath} onClick={navigate}>Abrir alertas</a></p>}
-        {entrepreneur && <p><a className="linkish" href={groupsPath} onClick={navigate}>Abrir grupos</a></p>}
-        {operator && <p><a className="linkish" href={operationsPath} onClick={navigate}>Abrir operação</a></p>}
+        {!entrepreneur && !operator && <p>Explorar o catálogo público está sempre disponível.</p>}
       </section>
     </section>
   )

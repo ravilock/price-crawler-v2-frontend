@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'r
 import type Keycloak from 'keycloak-js'
 import { groupsPath } from '../auth/guards'
 import { catalogAPI, type CatalogProduct } from '../catalog/api'
-import { catalogLabel, formatDate, isObjectId } from '../format'
+import { ProductSearchPicker } from '../components/ProductSearchPicker'
+import { formatDate, isObjectId } from '../format'
 import { APIError, explainError } from '../http/client'
 import { groupAPI, type GroupDetail, type InterestGroup } from './api'
 
@@ -19,6 +20,7 @@ export function GroupsPage({ pathname, client, expire, navigate, goTo }: {
   if (id !== undefined && (!isObjectId(id) || id.includes('/'))) {
     return (
       <section>
+        <p><a className="back" href={groupsPath} onClick={navigate}>← Voltar aos grupos</a></p>
         <header className="page-head"><h1>Grupos</h1></header>
         <p className="panel" role="alert">Este grupo não está disponível.</p>
       </section>
@@ -121,6 +123,7 @@ function GroupView({ id, client, expire, navigate, goTo }: {
   const [pending, setPending] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [notice, setNotice] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
 
   useEffect(() => {
     const request = new AbortController()
@@ -163,8 +166,10 @@ function GroupView({ id, client, expire, navigate, goTo }: {
     if (!trimmed || trimmed.length > 100 || pending) return
     setPending(true)
     setNotice('')
+    setStatusMessage('')
     try {
       setGroup(await api.rename(id, trimmed, new AbortController().signal))
+      setStatusMessage('Grupo renomeado.')
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível renomear o grupo.'))
     } finally {
@@ -175,15 +180,17 @@ function GroupView({ id, client, expire, navigate, goTo }: {
   async function addProduct(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!isObjectId(productId) || pending) {
-      setNotice('Informe o identificador do produto, com 24 caracteres.')
+      setNotice('Selecione um produto válido.')
       return
     }
     setPending(true)
     setNotice('')
+    setStatusMessage('')
     try {
       await api.addProduct(id, productId, new AbortController().signal)
       setGroup(await api.get(id, new AbortController().signal))
       setProductId('')
+      setStatusMessage('Produto adicionado ao grupo.')
     } catch (error) {
       setNotice(error instanceof APIError && error.status === 409
         ? 'Este produto já está no grupo.'
@@ -197,9 +204,11 @@ function GroupView({ id, client, expire, navigate, goTo }: {
     if (pending) return
     setPending(true)
     setNotice('')
+    setStatusMessage('')
     try {
       await api.removeProduct(id, product, new AbortController().signal)
       setGroup(await api.get(id, new AbortController().signal))
+      setStatusMessage('Produto removido do grupo.')
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível remover o produto.'))
     } finally {
@@ -227,6 +236,7 @@ function GroupView({ id, client, expire, navigate, goTo }: {
       </header>
       <p><a className="back" href={groupsPath} onClick={navigate}>Voltar aos grupos</a></p>
       {notice && <p className="form-error" role="alert">{notice}</p>}
+      {statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
       {loading && <p role="status">Carregando grupo…</p>}
       {group && (
         <>
@@ -239,23 +249,15 @@ function GroupView({ id, client, expire, navigate, goTo }: {
           </form>
           <form className="panel stack" onSubmit={(event) => void addProduct(event)}>
             <h2>Adicionar produto</h2>
-            <label className="field" htmlFor="group-product">
-              Produto publicado
-              <select id="group-product" value={products.some((product) => product.id === productId) ? productId : ''} disabled={pending}
-                onChange={(event) => setProductId(event.target.value)}>
-                <option value="">Selecione ou informe o identificador</option>
-                {products.map((product) => <option key={product.id} value={product.id}>{catalogLabel(product)}</option>)}
-              </select>
-            </label>
-            {productsCursor && (
-              <button type="button" className="btn ghost" disabled={pending} onClick={() => void moreProducts()}>
-                Carregar mais produtos do catálogo
-              </button>
-            )}
-            <label className="field" htmlFor="group-product-id">
-              Identificador
-              <input id="group-product-id" value={productId} disabled={pending} onChange={(event) => setProductId(event.target.value.trim())} />
-            </label>
+            <ProductSearchPicker
+              id="group-product"
+              products={products}
+              value={productId}
+              disabled={pending}
+              hasMore={Boolean(productsCursor)}
+              onSelect={setProductId}
+              onLoadMore={() => void moreProducts()}
+            />
             <button className="btn" type="submit" disabled={pending || !isObjectId(productId)}>Adicionar</button>
           </form>
           {group.items.length === 0 ? <p className="panel">Este grupo ainda não tem produtos.</p> : (
@@ -271,7 +273,7 @@ function GroupView({ id, client, expire, navigate, goTo }: {
           )}
           {confirming ? (
             <div className="actions">
-              <button type="button" className="btn" disabled={pending} onClick={() => void removeGroup()}>Confirmar exclusão</button>
+              <button type="button" className="btn danger" disabled={pending} onClick={() => void removeGroup()}>Confirmar exclusão</button>
               <button type="button" className="btn ghost" disabled={pending} onClick={() => setConfirming(false)}>Cancelar</button>
             </div>
           ) : (

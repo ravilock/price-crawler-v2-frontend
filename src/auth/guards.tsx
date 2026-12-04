@@ -108,16 +108,26 @@ export function ProfileNavigation({ roles, pathname, navigate }: {
   )
 }
 
-export function MonitoringGuard({ roles, children }: { roles: readonly string[]; children: ReactNode }) {
+export function MonitoringGuard({ roles, navigate, children }: { roles: readonly string[]; navigate: (event: MouseEvent<HTMLAnchorElement>) => void; children: ReactNode }) {
   if (!canManageMonitorings(roles)) {
-    return <p className="panel" role="alert">Acesso negado. Esta área exige o papel de empreendedor.</p>
+    return (
+      <div className="panel" role="alert">
+        <p>Acesso negado. Esta área exige o papel de empreendedor.</p>
+        <p><a className="linkish" href={catalogPath} onClick={navigate}>Voltar ao catálogo</a></p>
+      </div>
+    )
   }
   return children
 }
 
-export function OperationGuard({ roles, children }: { roles: readonly string[]; children: ReactNode }) {
+export function OperationGuard({ roles, navigate, children }: { roles: readonly string[]; navigate: (event: MouseEvent<HTMLAnchorElement>) => void; children: ReactNode }) {
   if (!canOperateCatalog(roles)) {
-    return <p className="panel" role="alert">Acesso negado. A operação do catálogo exige o papel de gestor ou administrador.</p>
+    return (
+      <div className="panel" role="alert">
+        <p>Acesso negado. A operação do catálogo exige o papel de gestor ou administrador.</p>
+        <p><a className="linkish" href={catalogPath} onClick={navigate}>Voltar ao catálogo</a></p>
+      </div>
+    )
   }
   return children
 }

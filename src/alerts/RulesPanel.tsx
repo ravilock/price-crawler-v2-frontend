@@ -20,6 +20,8 @@ export function RulesPanel({ client, expire, monitoringId }: {
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
+  const [confirmingId, setConfirmingId] = useState('')
   const [type, setType] = useState<'target_price' | 'any_drop'>('target_price')
   const [price, setPrice] = useState('')
 
@@ -51,10 +53,12 @@ export function RulesPanel({ client, expire, monitoringId }: {
     }
     setPending(true)
     setNotice('')
+    setStatusMessage('')
     try {
       const created = await api.createRule(monitoringId, body, new AbortController().signal)
       setRules((current) => [created, ...current])
       setPrice('')
+      setStatusMessage('Regra criada.')
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível criar a regra.'))
     } finally {
@@ -85,10 +89,13 @@ export function RulesPanel({ client, expire, monitoringId }: {
     if (pending) return
     setPending(true)
     setNotice('')
+    setStatusMessage('')
     try {
       await api.deleteRule(monitoringId, rule.id, new AbortController().signal)
       setRules((current) => current.filter((item) => item.id !== rule.id))
       if (selected?.id === rule.id) setSelected(null)
+      setConfirmingId('')
+      setStatusMessage('Regra excluída.')
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível excluir a regra.'))
     } finally {
@@ -101,6 +108,7 @@ export function RulesPanel({ client, expire, monitoringId }: {
       <h3>Regras de alerta</h3>
       <p className="muted">Uma regra de preço alvo avisa quando o menor preço elegível chega nesse valor. Qualquer queda avisa quando o preço baixa.</p>
       {notice && <p className="form-error" role="alert">{notice}</p>}
+      {statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
       {loading && <p role="status">Carregando regras…</p>}
       <form className="stack" onSubmit={(event) => void create(event)}>
         <label className="field" htmlFor="rule-type">
@@ -131,7 +139,14 @@ export function RulesPanel({ client, expire, monitoringId }: {
               <button type="button" className="btn ghost" disabled={pending} onClick={() => void inspect(rule.id)}>
                 {selected?.id === rule.id ? 'Fechar' : 'Detalhes'}
               </button>
-              <button type="button" className="btn ghost" disabled={pending} onClick={() => void remove(rule)}>Excluir</button>
+              {confirmingId === rule.id ? (
+                <>
+                  <button type="button" className="btn danger" disabled={pending} onClick={() => void remove(rule)}>Confirmar exclusão</button>
+                  <button type="button" className="btn ghost" disabled={pending} onClick={() => setConfirmingId('')}>Cancelar</button>
+                </>
+              ) : (
+                <button type="button" className="btn ghost" disabled={pending} onClick={() => setConfirmingId(rule.id)}>Excluir</button>
+              )}
             </li>
           ))}
         </ul>

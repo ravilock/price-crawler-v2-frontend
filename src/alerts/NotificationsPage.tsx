@@ -3,6 +3,7 @@ import type Keycloak from 'keycloak-js'
 import { catalogPath, monitoringsPath, notificationsPath } from '../auth/guards'
 import { formatCents, formatDate, isObjectId } from '../format'
 import { explainError } from '../http/client'
+import { monitoringAPI } from '../monitorings/api'
 import { alertAPI, type Notification } from './api'
 
 const typeLabel: Record<string, string> = {
@@ -47,7 +48,20 @@ function NotificationsList({ client, expire, navigate }: {
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
   const [noticeError, setNoticeError] = useState(false)
+  const [productNames, setProductNames] = useState<Record<string, string>>({})
   const [reload, setReload] = useState(0)
+
+  useEffect(() => {
+    const request = new AbortController()
+    void monitoringAPI(client, expire).products(request.signal).then((products) => {
+      if (request.signal.aborted) return
+      setProductNames(Object.fromEntries(products.map((product) => [
+        product.id,
+        [product.title, product.variant, product.packaging].filter(Boolean).join(' · '),
+      ])))
+    }, () => undefined)
+    return () => request.abort()
+  }, [client, expire])
 
   useEffect(() => {
     const request = new AbortController()
@@ -98,6 +112,8 @@ function NotificationsList({ client, expire, navigate }: {
         ? current.filter((item) => item.id !== updated.id)
         : current.map((item) => item.id === updated.id ? updated : item))
       setSelected((current) => current.filter((item) => item !== updated.id))
+      setNotice('Alerta marcado como lido.')
+      setNoticeError(false)
     } catch (error) {
       setNoticeError(true)
       setNotice(explainError(error, 'Não foi possível marcar o alerta como lido.'))
@@ -150,7 +166,7 @@ function NotificationsList({ client, expire, navigate }: {
         <h1>Alertas</h1>
         <p>Avisos gerados pelas regras dos seus monitoramentos.</p>
       </header>
-      {notice && <p className={noticeError ? 'form-error' : 'panel'} role={noticeError ? 'alert' : 'status'}>{notice}</p>}
+      {notice && <p className={noticeError ? 'form-error' : 'form-success'} role={noticeError ? 'alert' : 'status'}>{notice}</p>}
       <div className="actions">
         <button type="button" className="btn ghost" disabled={loading} onClick={() => { setItems([]); setSelected([]); setNotice(''); setNoticeError(false); setLoading(true); setUnreadOnly((value) => !value) }}>
           {unreadOnly ? 'Mostrar todos' : 'Só não lidos'}
@@ -166,27 +182,31 @@ function NotificationsList({ client, expire, navigate }: {
       {!loading && items.length === 0 && <p className="panel">Nenhum alerta nesta lista.</p>}
       {items.length > 0 && (
         <ul className="monitoring-list panel">
-          {items.map((item) => (
-            <li key={item.id}>
-              {!item.readAt && (
-                <input
-                  type="checkbox"
-                  aria-label={`Selecionar alerta ${item.id}`}
-                  checked={selected.includes(item.id)}
-                  disabled={pending}
-                  onChange={() => toggleSelected(item.id)}
-                />
-              )}
-              <a href={detailPath(item.id)} onClick={navigate}>{typeLabel[item.ruleType] ?? item.ruleType}</a>
-              <span>{formatCents(item.bestPriceCents)}</span>
-              {item.previousPriceCents != null && <span className="muted">Antes {formatCents(item.previousPriceCents)}</span>}
-              {item.targetPriceCents != null && <span className="muted">Alvo {formatCents(item.targetPriceCents)}</span>}
-              <span className={item.readAt ? 'status pending' : 'status success'}>{item.readAt ? 'Lido' : 'Novo'}</span>
-              <time dateTime={item.occurredAt}>{formatDate(item.occurredAt)}</time>
-              <a href={`${monitoringsPath}/${item.monitoringId}`} onClick={navigate}>Monitoramento</a>
-              {!item.readAt && <button type="button" className="btn ghost" disabled={pending} onClick={() => void markOne(item)}>Marcar como lido</button>}
-            </li>
-          ))}
+          {items.map((item) => {
+            const productName = productNames[item.productId] ?? 'Produto não identificado'
+            return (
+              <li key={item.id}>
+                {!item.readAt && (
+                  <input
+                    type="checkbox"
+                    aria-label={`Selecionar alerta de ${productName}`}
+                    checked={selected.includes(item.id)}
+                    disabled={pending}
+                    onChange={() => toggleSelected(item.id)}
+                  />
+                )}
+                <a href={detailPath(item.id)} onClick={navigate}>{productName}</a>
+                <span className="muted">{typeLabel[item.ruleType] ?? item.ruleType}</span>
+                <span className="price">{formatCents(item.bestPriceCents)}</span>
+                {item.previousPriceCents != null && <span className="muted">Antes {formatCents(item.previousPriceCents)}</span>}
+                {item.targetPriceCents != null && <span className="muted">Alvo {formatCents(item.targetPriceCents)}</span>}
+                <span className={item.readAt ? 'status pending' : 'status success'}>{item.readAt ? 'Lido' : 'Novo'}</span>
+                <time dateTime={item.occurredAt}>{formatDate(item.occurredAt)}</time>
+                <a href={`${monitoringsPath}/${item.monitoringId}`} onClick={navigate}>Monitoramento</a>
+                {!item.readAt && <button type="button" className="btn ghost" disabled={pending} onClick={() => void markOne(item)}>Marcar como lido</button>}
+              </li>
+            )
+          })}
         </ul>
       )}
       {cursor && <button type="button" className="btn" disabled={pending} onClick={() => void more()}>Carregar mais</button>}

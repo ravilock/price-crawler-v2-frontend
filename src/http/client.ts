@@ -54,6 +54,31 @@ const fieldMessages: Record<string, string> = {
   'Use an empty body': 'Envie a requisição sem corpo.',
 }
 
+const fieldNames: Record<string, string> = {
+  targetPriceCents: 'Preço alvo',
+  productId: 'Produto',
+  sourceId: 'Fonte',
+  url: 'URL',
+  reason: 'Motivo',
+  name: 'Nome',
+  title: 'Título',
+  brand: 'Marca',
+  model: 'Modelo',
+  gtin: 'GTIN',
+  variant: 'Variante',
+  packaging: 'Embalagem',
+  unitCount: 'Unidades',
+  evidenceMethod: 'Evidência',
+  evidenceReference: 'Referência da evidência',
+  observedGtin: 'GTIN observado',
+  observedBrand: 'Marca observada',
+  observedModel: 'Modelo observado',
+  observedVariant: 'Variante observada',
+  observedPackaging: 'Embalagem observada',
+  active: 'Situação',
+  decision: 'Resultado',
+}
+
 export function apiMessage(error: unknown, fallback: string) {
   if (!(error instanceof APIError) || error.status === 401) return ''
   if (error.code === 'duplicate_offer' && error.existingOfferId) {
@@ -77,7 +102,7 @@ export function explainError(error: unknown, fallback: string) {
   if (error.status === 401) return ''
   const message = apiMessage(error, fallback)
   const fields = Object.entries(error.fieldErrors)
-    .map(([name, issue]) => `${name}: ${fieldMessages[issue] ?? issue}`)
+    .map(([name, issue]) => `${fieldNames[name] ?? name}: ${fieldMessages[issue] ?? issue}`)
     .join(' ')
   const retry = error.retryAt ? ` Tente de novo depois de ${formatDate(error.retryAt)}.` : ''
   return `${message}${fields ? ` ${fields}` : ''}${retry}`.trim()

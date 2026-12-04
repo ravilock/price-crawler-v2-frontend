@@ -3,6 +3,7 @@ import type Keycloak from 'keycloak-js'
 import { operationsPath } from '../auth/guards'
 import type { CatalogProduct } from '../catalog/api'
 import { catalogLabel, formatDate, isObjectId, isRequestKey, newObjectId, newRequestKey } from '../format'
+import { ProductSearchPicker } from '../components/ProductSearchPicker'
 import { APIError, explainError } from '../http/client'
 import {
   operationsAPI,
@@ -28,6 +29,13 @@ const statusLabel: Record<string, string> = {
   current: 'Preço atual',
   history_only: 'Só no histórico',
   none: 'Sem publicação',
+  product_retrieval: 'Coleta de produto',
+  category_discovery: 'Descoberta por categoria',
+  store_wide_discovery: 'Descoberta ampla da loja',
+  published: 'Publicada',
+  held: 'Retida',
+  identity_review: 'Revisão de identidade',
+  approval_changed: 'Aprovação alterada',
 }
 
 const activeJobStatuses = new Set(['pending', 'processing', 'retry_wait'])
@@ -60,7 +68,7 @@ export function OperationsPage({ pathname, client, expire, navigate, goTo }: {
         <SectionLink href={`${operationsPath}/offers`} current={current === 'offers'} navigate={navigate}>Ofertas</SectionLink>
         <SectionLink href={`${operationsPath}/products`} current={current === 'products'} navigate={navigate}>Produtos</SectionLink>
         <SectionLink href={`${operationsPath}/reviews`} current={current === 'reviews'} navigate={navigate}>Revisões</SectionLink>
-        <SectionLink href={`${operationsPath}/jobs`} current={current === 'jobs'} navigate={navigate}>Jobs</SectionLink>
+        <SectionLink href={`${operationsPath}/jobs`} current={current === 'jobs'} navigate={navigate}>Execuções</SectionLink>
       </nav>
       {!known || parts.length > 2 || (id !== undefined && !allowsId) ? <p className="panel" role="alert">Esta página não está disponível.</p> : (
         <>
@@ -185,8 +193,12 @@ function Sources({ client, expire, navigate }: {
               <span className="muted">{source.category}</span>
               <span className="status pending">{label(source.state)}</span>
               <span className="muted">Limite {source.activeOfferLimit}</span>
-              <span className="muted">{source.discoveryMode ? `Descoberta ${source.discoveryMode}` : 'Sem descoberta aprovada'}</span>
-              <button type="button" className="btn" disabled={pending === source.id} onClick={() => void discover(source)}>Pedir descoberta</button>
+              <span className="muted">{source.discoveryMode ? `Descoberta ${label(source.discoveryMode)}` : 'Sem descoberta aprovada'}</span>
+              <button type="button" className="btn" disabled={pending === source.id || !source.discoveryMode}
+                title={source.discoveryMode ? undefined : 'A fonte ainda não tem descoberta aprovada.'}
+                onClick={() => void discover(source)}>
+                {source.discoveryMode ? 'Pedir descoberta' : 'Descoberta indisponível'}
+              </button>
               {jobs[source.id] && (
                 <>
                   <JobSummary job={jobs[source.id]} navigate={navigate} />
@@ -324,100 +336,6 @@ function Offers({ client, expire, navigate, goTo }: {
 
 type OperatorProduct = CatalogProduct & { gtin?: string }
 
-function normalizeSearch(value: string) {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-}
-
-function ProductSearchPicker({ id, products, value, disabled, hasMore, onSelect, onLoadMore }: {
-  id: string
-  products: OperatorProduct[]
-  value: string
-  disabled: boolean
-  hasMore: boolean
-  onSelect: (productId: string) => void
-  onLoadMore: () => void
-}) {
-  const [query, setQuery] = useState('')
-  const selected = products.find((product) => product.id === value)
-  const trimmed = query.trim()
-
-  const matches = useMemo(() => {
-    if (!trimmed) return products.slice(0, 50)
-    const needle = normalizeSearch(trimmed)
-    return products.filter((product) => {
-      const haystack = normalizeSearch([
-        product.title,
-        product.brand,
-        product.model,
-        product.gtin,
-        product.variant?.description,
-        product.packaging?.description,
-        product.id,
-      ].filter(Boolean).join(' '))
-      return haystack.includes(needle)
-    }).slice(0, 50)
-  }, [products, trimmed])
-
-  return (
-    <div className="picker">
-      <label className="field" htmlFor={id}>
-        Produto
-        <input
-          id={id}
-          type="search"
-          placeholder="Buscar por nome, marca, modelo ou GTIN…"
-          value={query}
-          disabled={disabled}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </label>
-      {selected ? (
-        <div className="picker-selected">
-          <div className="picker-selected-info">
-            <strong>{catalogLabel(selected)}</strong>
-            <span className="muted">
-              {[selected.brand, selected.model, selected.gtin ? `GTIN ${selected.gtin}` : ''].filter(Boolean).join(' · ') || selected.id}
-            </span>
-          </div>
-          <button type="button" className="btn ghost" disabled={disabled} onClick={() => onSelect('')}>Trocar</button>
-        </div>
-      ) : (
-        <>
-          {matches.length === 0 ? (
-            <p className="muted">
-              {products.length === 0 ? 'Nenhum produto cadastrado.' : `Nenhum produto encontrado para "${trimmed}".`}
-            </p>
-          ) : (
-            <ul className="picker-results" aria-label="Produtos encontrados">
-              {matches.map((product) => (
-                <li key={product.id}>
-                  <button
-                    type="button"
-                    className="picker-option"
-                    aria-pressed={product.id === value}
-                    disabled={disabled}
-                    onClick={() => { onSelect(product.id); setQuery('') }}
-                  >
-                    <strong>{catalogLabel(product)}</strong>
-                    <span>
-                      {[product.brand, product.model, product.gtin ? `GTIN ${product.gtin}` : ''].filter(Boolean).join(' · ') || product.id}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {hasMore && (
-            <button type="button" className="btn ghost" disabled={disabled} onClick={onLoadMore}>
-              Carregar mais produtos
-            </button>
-          )}
-        </>
-      )}
-    </div>
-  )
-}
-
 function OfferDetail({ id, client, expire, navigate }: {
   id: string
   client: Keycloak
@@ -529,12 +447,53 @@ function OfferDetail({ id, client, expire, navigate }: {
   }
 
   const activeCollectionRequestId = collection?.requestId ?? offer?.lastCollection?.requestId
+  const linkedProduct = offer?.link ? products.find((product) => product.id === offer.link?.productId) : undefined
+  const evidenceLabel = offer?.link?.evidenceMethod === 'gtin' ? 'GTIN' : 'Marca e modelo'
+
+  const linkForm = (
+    <form className="stack" onSubmit={link}>
+      <ProductSearchPicker
+        id="link-product"
+        products={products}
+        value={productId}
+        disabled={pending}
+        hasMore={Boolean(productsCursor)}
+        onSelect={setProductId}
+        onLoadMore={() => void moreProducts()}
+      />
+      <label className="field" htmlFor="link-method">
+        Evidência
+        <span className="field-hint">Como a oferta comprova que é este produto.</span>
+        <select id="link-method" value={method} disabled={pending} onChange={(event) => setMethod(event.target.value as 'gtin' | 'brand_model')}>
+          <option value="gtin">GTIN</option>
+          <option value="brand_model">Marca e modelo</option>
+        </select>
+      </label>
+      <label className="field" htmlFor="link-reference">
+        Referência da evidência
+        <span className="field-hint">De onde veio a evidência, por exemplo a seção da página da loja.</span>
+        <input id="link-reference" required value={reference} disabled={pending} onChange={(event) => setReference(event.target.value)} />
+      </label>
+      {method === 'gtin' ? (
+        <label className="field" htmlFor="link-gtin">
+          GTIN observado
+          <input id="link-gtin" required value={gtin} disabled={pending} onChange={(event) => setGtin(event.target.value)} />
+        </label>
+      ) : (
+        <>
+          <label className="field" htmlFor="link-brand">Marca observada<input id="link-brand" required value={brand} disabled={pending} onChange={(event) => setBrand(event.target.value)} /></label>
+          <label className="field" htmlFor="link-model">Modelo observado<input id="link-model" required value={model} disabled={pending} onChange={(event) => setModel(event.target.value)} /></label>
+        </>
+      )}
+      <button className="btn" type="submit" disabled={pending || !productId}>Ligar oferta</button>
+    </form>
+  )
 
   return (
     <div aria-busy={loading || pending}>
       <p><a className="back" href={`${operationsPath}/offers`} onClick={navigate}>Voltar às ofertas</a></p>
       {notice && <p className="form-error" role="alert">{notice}</p>}
-      {statusMessage && <p className="panel" role="status">{statusMessage}</p>}
+      {statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
       {loading && <p role="status">Carregando oferta…</p>}
       {offer && (
         <>
@@ -543,7 +502,16 @@ function OfferDetail({ id, client, expire, navigate }: {
             <dl className="facts">
               <dt>Fonte</dt><dd>{offer.source?.name ?? offer.sourceId}</dd>
               <dt>Ligação</dt><dd>{offer.linked ? 'Ligada' : 'Sem ligação'}</dd>
-              {offer.link && <><dt>Produto</dt><dd>{offer.link.productId}</dd><dt>Evidência</dt><dd>{offer.link.evidenceMethod} · {offer.link.evidenceReference}</dd></>}
+              {offer.link && (
+                <>
+                  <dt>Produto</dt>
+                  <dd>
+                    {linkedProduct ? catalogLabel(linkedProduct) : offer.link.productId}
+                    <span className="muted"> · {offer.link.productId}</span>
+                  </dd>
+                  <dt>Evidência</dt><dd>{evidenceLabel} · {offer.link.evidenceReference}</dd>
+                </>
+              )}
               {offer.lastCollection && (
                 <>
                   <dt>Última coleta</dt>
@@ -558,6 +526,7 @@ function OfferDetail({ id, client, expire, navigate }: {
                 <button type="button" className="btn ghost" disabled={pending} onClick={() => void run(async () => setCollection(await api.collection(id, activeCollectionRequestId, new AbortController().signal)))}>Atualizar coleta</button>
               )}
             </div>
+            <p className="field-hint">Coletar agora consulta a fonte imediatamente. Enfileirar coleta cria uma execução para acompanhar em Execuções.</p>
             {collection && (
               <p>
                 Coleta {collection.requestId}: {label(collection.status)}
@@ -568,49 +537,30 @@ function OfferDetail({ id, client, expire, navigate }: {
             )}
             {job && <p><JobSummary job={job} navigate={navigate} /></p>}
           </section>
-          <form className="panel stack" onSubmit={link}>
-            <h2>Ligar ao produto</h2>
-            <ProductSearchPicker
-              id="link-product"
-              products={products}
-              value={productId}
-              disabled={pending}
-              hasMore={Boolean(productsCursor)}
-              onSelect={setProductId}
-              onLoadMore={() => void moreProducts()}
-            />
-            <label className="field" htmlFor="link-method">
-              Evidência
-              <select id="link-method" value={method} disabled={pending} onChange={(event) => setMethod(event.target.value as 'gtin' | 'brand_model')}>
-                <option value="gtin">GTIN</option>
-                <option value="brand_model">Marca e modelo</option>
-              </select>
-            </label>
-            <label className="field" htmlFor="link-reference">
-              Referência da evidência
-              <input id="link-reference" required value={reference} disabled={pending} onChange={(event) => setReference(event.target.value)} />
-            </label>
-            {method === 'gtin' ? (
-              <label className="field" htmlFor="link-gtin">
-                GTIN observado
-                <input id="link-gtin" required value={gtin} disabled={pending} onChange={(event) => setGtin(event.target.value)} />
+          {offer.linked ? (
+            <details className="panel">
+              <summary>Alterar ligação do produto</summary>
+              <div className="stack">
+                <p className="field-hint">A oferta já está ligada. Use esta seção só para trocar o produto ou atualizar a evidência.</p>
+                {linkForm}
+              </div>
+            </details>
+          ) : (
+            <section className="panel">
+              <h2>Ligar ao produto</h2>
+              {linkForm}
+            </section>
+          )}
+          <details className="panel">
+            <summary>Reativar oferta</summary>
+            <form className="stack" onSubmit={reactivate}>
+              <label className="field" htmlFor="reactivate-reason">
+                Motivo
+                <input id="reactivate-reason" required value={reason} disabled={pending} onChange={(event) => setReason(event.target.value)} />
               </label>
-            ) : (
-              <>
-                <label className="field" htmlFor="link-brand">Marca observada<input id="link-brand" required value={brand} disabled={pending} onChange={(event) => setBrand(event.target.value)} /></label>
-                <label className="field" htmlFor="link-model">Modelo observado<input id="link-model" required value={model} disabled={pending} onChange={(event) => setModel(event.target.value)} /></label>
-              </>
-            )}
-            <button className="btn" type="submit" disabled={pending || !productId}>Ligar oferta</button>
-          </form>
-          <form className="panel stack" onSubmit={reactivate}>
-            <h2>Reativar oferta</h2>
-            <label className="field" htmlFor="reactivate-reason">
-              Motivo
-              <input id="reactivate-reason" required value={reason} disabled={pending} onChange={(event) => setReason(event.target.value)} />
-            </label>
-            <button className="btn ghost" type="submit" disabled={pending || !reason.trim()}>Reativar</button>
-          </form>
+              <button className="btn ghost" type="submit" disabled={pending || !reason.trim()}>Reativar</button>
+            </form>
+          </details>
         </>
       )}
     </div>
@@ -624,6 +574,7 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState(false)
   const [notice, setNotice] = useState('')
+  const [statusMessage, setStatusMessage] = useState('')
   const [draftId, setDraftId] = useState(() => newObjectId())
   const [title, setTitle] = useState('')
   const [brand, setBrand] = useState('')
@@ -663,6 +614,7 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
     }
     setPending(true)
     setNotice('')
+    setStatusMessage('')
     try {
       const created = await api.createProduct(draftId, {
         title: title.trim(),
@@ -681,6 +633,7 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
       setVariant('')
       setPackaging('')
       setUnits('1')
+      setStatusMessage('Produto criado.')
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível criar o produto.'))
     } finally {
@@ -691,15 +644,17 @@ function Products({ client, expire }: { client: Keycloak; expire: () => void }) 
   return (
     <div aria-busy={loading || pending}>
       {notice && <p className="form-error" role="alert">{notice}</p>}
+      {statusMessage && <p className="form-success" role="status">{statusMessage}</p>}
       <form className="panel stack" onSubmit={(event) => void create(event)}>
         <h2>Novo produto</h2>
+        <p className="field-hint">Variante e embalagem são obrigatórias e ajudam a diferenciar produtos parecidos.</p>
         <label className="field" htmlFor="product-title">Título<input id="product-title" required value={title} disabled={pending} onChange={(event) => updateField(setTitle, event.target.value)} /></label>
         <label className="field" htmlFor="product-brand">Marca<input id="product-brand" value={brand} disabled={pending} onChange={(event) => updateField(setBrand, event.target.value)} /></label>
         <label className="field" htmlFor="product-model">Modelo<input id="product-model" value={model} disabled={pending} onChange={(event) => updateField(setModel, event.target.value)} /></label>
-        <label className="field" htmlFor="product-gtin">GTIN<input id="product-gtin" value={gtin} disabled={pending} onChange={(event) => updateField(setGtin, event.target.value)} /></label>
+        <label className="field" htmlFor="product-gtin">GTIN<span className="field-hint">Código de barras, quando existir.</span><input id="product-gtin" value={gtin} disabled={pending} onChange={(event) => updateField(setGtin, event.target.value)} /></label>
         <label className="field" htmlFor="product-variant">Variante<input id="product-variant" required value={variant} disabled={pending} onChange={(event) => updateField(setVariant, event.target.value)} /></label>
         <label className="field" htmlFor="product-pack">Embalagem<input id="product-pack" required value={packaging} disabled={pending} onChange={(event) => updateField(setPackaging, event.target.value)} /></label>
-        <label className="field" htmlFor="product-units">Unidades<input id="product-units" required inputMode="numeric" value={units} disabled={pending} onChange={(event) => updateField(setUnits, event.target.value)} /></label>
+        <label className="field" htmlFor="product-units">Unidades<span className="field-hint">Quantas unidades vêm nesta embalagem.</span><input id="product-units" required inputMode="numeric" value={units} disabled={pending} onChange={(event) => updateField(setUnits, event.target.value)} /></label>
         <button className="btn" type="submit" disabled={pending}>Criar produto</button>
       </form>
       {loading && <p role="status">Carregando produtos…</p>}
@@ -925,6 +880,7 @@ function ReviewDetail({ id, client, expire, navigate }: {
               </label>
               <label className="field" htmlFor="decision-reason">
                 Motivo
+                <span className="field-hint">Explique a decisão para quem revisar depois.</span>
                 <input id="decision-reason" required value={reason} disabled={pending} onChange={(event) => setReason(event.target.value)} />
               </label>
               {needsIdentity && (
@@ -940,18 +896,20 @@ function ReviewDetail({ id, client, expire, navigate }: {
                   />
                   <label className="field" htmlFor="decision-method">
                     Evidência
+                    <span className="field-hint">Como a coleta comprova a identidade do produto.</span>
                     <select id="decision-method" value={method} disabled={pending} onChange={(event) => setMethod(event.target.value as 'gtin' | 'brand_model')}>
                       <option value="gtin">GTIN</option>
                       <option value="brand_model">Marca e modelo</option>
                     </select>
                   </label>
-                  <label className="field" htmlFor="decision-reference">Referência<input id="decision-reference" required value={reference} disabled={pending} onChange={(event) => setReference(event.target.value)} /></label>
+                  <label className="field" htmlFor="decision-reference">Referência<span className="field-hint">De onde veio a evidência.</span><input id="decision-reference" required value={reference} disabled={pending} onChange={(event) => setReference(event.target.value)} /></label>
                   {method === 'gtin'
                     ? <label className="field" htmlFor="decision-gtin">GTIN observado<input id="decision-gtin" required value={gtin} disabled={pending} onChange={(event) => setGtin(event.target.value)} /></label>
                     : <>
                       <label className="field" htmlFor="decision-brand">Marca observada<input id="decision-brand" required value={brand} disabled={pending} onChange={(event) => setBrand(event.target.value)} /></label>
                       <label className="field" htmlFor="decision-model">Modelo observado<input id="decision-model" required value={model} disabled={pending} onChange={(event) => setModel(event.target.value)} /></label>
                     </>}
+                  <p className="field-hint">Confira os dados observados abaixo antes de aprovar a identidade.</p>
                   <label className="field" htmlFor="decision-variant">Variante observada<input id="decision-variant" required value={variant} disabled={pending} onChange={(event) => setVariant(event.target.value)} /></label>
                   <label className="field" htmlFor="decision-pack">Embalagem observada<input id="decision-pack" required value={packaging} disabled={pending} onChange={(event) => setPackaging(event.target.value)} /></label>
                   <label className="field" htmlFor="decision-units">Unidades<input id="decision-units" required inputMode="numeric" value={units} disabled={pending} onChange={(event) => setUnits(event.target.value)} /></label>
@@ -990,7 +948,7 @@ function JobLookup({ initialId, client, expire, navigate, goTo }: {
     if (!isRequestKey(initialId)) {
       setJob(null)
       setLoading(false)
-      setNotice('Informe um UUID válido de job.')
+      setNotice('Informe um UUID válido de execução.')
       return
     }
     const request = new AbortController()
@@ -1003,7 +961,7 @@ function JobLookup({ initialId, client, expire, navigate, goTo }: {
     }, (error) => {
       if (request.signal.aborted) return
       setJob(null)
-      setNotice(explainError(error, 'Não foi possível carregar o job.'))
+      setNotice(explainError(error, 'Não foi possível carregar a execução.'))
       setLoading(false)
     })
     return () => request.abort()
@@ -1030,7 +988,7 @@ function JobLookup({ initialId, client, expire, navigate, goTo }: {
     event.preventDefault()
     const trimmed = inputId.trim().toLowerCase()
     if (!isRequestKey(trimmed)) {
-      setNotice('Informe um UUID válido de job.')
+      setNotice('Informe um UUID válido de execução.')
       return
     }
     setNotice('')
@@ -1044,7 +1002,7 @@ function JobLookup({ initialId, client, expire, navigate, goTo }: {
     try {
       setJob(await api.job(jobId, new AbortController().signal))
     } catch (error) {
-      setNotice(explainError(error, 'Não foi possível atualizar o job.'))
+      setNotice(explainError(error, 'Não foi possível atualizar a execução.'))
     } finally {
       setLoading(false)
     }
@@ -1054,24 +1012,25 @@ function JobLookup({ initialId, client, expire, navigate, goTo }: {
     <div aria-busy={loading}>
       {notice && <p className="form-error" role="alert">{notice}</p>}
       <form className="panel stack" onSubmit={submit}>
-        <h2>Consultar job</h2>
+        <h2>Consultar execução</h2>
         <label className="field" htmlFor="job-id">
-          UUID do job
+          UUID da execução
+          <span className="field-hint">Cole o identificador devolvido ao enfileirar uma coleta ou descoberta.</span>
           <input id="job-id" required value={inputId} disabled={loading} onChange={(event) => setInputId(event.target.value)} />
         </label>
         <button className="btn" type="submit" disabled={loading || !inputId.trim()}>Consultar</button>
       </form>
-      {loading && <p role="status">Carregando job…</p>}
+      {loading && <p role="status">Carregando execução…</p>}
       {job && (
         <section className="panel">
-          <h2>Job {job.id}</h2>
+          <h2>Execução {job.id}</h2>
           <dl className="facts">
-            <dt>Operação</dt><dd>{job.operation}</dd>
+            <dt>Operação</dt><dd>{label(job.operation)}</dd>
             <dt>Situação</dt><dd>{label(job.status)}</dd>
             <dt>Tentativas</dt><dd>{job.attemptCount}</dd>
             {job.sourceId && <><dt>Fonte</dt><dd>{job.sourceId}</dd></>}
             {job.offerId && <><dt>Oferta</dt><dd><a className="linkish" href={`${operationsPath}/offers/${job.offerId}`} onClick={navigate}>{job.offerId}</a></dd></>}
-            {job.outcome && <><dt>Resultado</dt><dd>{job.outcome}</dd></>}
+            {job.outcome && <><dt>Resultado</dt><dd>{label(job.outcome)}</dd></>}
             {job.reason && <><dt>Motivo</dt><dd>{job.reason}</dd></>}
             {job.collectedAt && <><dt>Coletado em</dt><dd>{formatDate(job.collectedAt)}</dd></>}
             {job.retryAt && <><dt>Retoma em</dt><dd>{formatDate(job.retryAt)}</dd></>}
@@ -1093,7 +1052,7 @@ function JobSummary({ job, navigate }: {
   return (
     <span>
       <a className="linkish" href={`${operationsPath}/jobs/${job.id}`} onClick={navigate}>{label(job.status)}</a>
-      {job.outcome ? ` · ${job.outcome}` : ''}
+      {job.outcome ? ` · ${label(job.outcome)}` : ''}
       {job.reason ? ` · ${job.reason}` : ''}
       {job.counts ? ` · novas ${job.counts.new}, repetidas ${job.counts.duplicate}, recusadas ${job.counts.denied}` : ''}
       {job.retryAt ? ` · retoma ${formatDate(job.retryAt)}` : ''}
