@@ -53,6 +53,24 @@ export type CollectionJob = {
   counts?: { new: number; duplicate: number; denied: number }
 }
 
+export type ObservationIdentity = {
+  title?: string
+  gtin?: string
+  brand?: string
+  model?: string
+  variant?: { description: string }
+  packaging?: { description: string; unitCount: number }
+}
+
+// ObservationPreview is the bounded saved observation summary for a review
+// detail. Every field is optional; a missing section is omitted.
+export type ObservationPreview = {
+  identity?: ObservationIdentity
+  collectedAt?: string
+  availability?: string
+  price?: { amountCents: number; currency: string; paymentCondition: string }
+}
+
 export type Review = {
   id: string
   kind: string
@@ -64,6 +82,7 @@ export type Review = {
   collectedAt?: string
   decidedAt?: string
   publicationEffect?: string
+  observationPreview?: ObservationPreview
 }
 
 export type DashboardCount = {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'r
 import type Keycloak from 'keycloak-js'
 import { operationsPath } from '../auth/guards'
 import type { CatalogProduct } from '../catalog/api'
-import { catalogLabel, formatDate, isObjectId, isRequestKey, newObjectId, newRequestKey } from '../format'
+import { catalogLabel, formatDate, formatPrice, isObjectId, isRequestKey, newObjectId, newRequestKey } from '../format'
 import { ProductSearchPicker } from '../components/ProductSearchPicker'
 import { APIError, explainError } from '../http/client'
 import {
@@ -38,6 +38,9 @@ const statusLabel: Record<string, string> = {
   held: 'Retida',
   identity_review: 'Revisão de identidade',
   approval_changed: 'Aprovação alterada',
+  available: 'Disponível',
+  unavailable: 'Indisponível',
+  unknown: 'Desconhecido',
 }
 
 const activeJobStatuses = new Set(['pending', 'processing', 'retry_wait'])
@@ -1028,6 +1031,22 @@ function ReviewDetail({ id, client, expire, navigate }: {
               {review.publicationEffect && <><dt>Publicação</dt><dd>{label(review.publicationEffect)}</dd></>}
             </dl>
           </section>
+          {review.observationPreview && (
+            <section className="panel">
+              <h2>Evidência observada</h2>
+              <dl className="facts">
+                {review.observationPreview.identity?.title && <><dt>Título</dt><dd>{review.observationPreview.identity.title}</dd></>}
+                {review.observationPreview.identity?.brand && <><dt>Marca</dt><dd>{review.observationPreview.identity.brand}</dd></>}
+                {review.observationPreview.identity?.model && <><dt>Modelo</dt><dd>{review.observationPreview.identity.model}</dd></>}
+                {review.observationPreview.identity?.gtin && <><dt>GTIN</dt><dd>{review.observationPreview.identity.gtin}</dd></>}
+                {review.observationPreview.identity?.variant?.description && <><dt>Variante</dt><dd>{review.observationPreview.identity.variant.description}</dd></>}
+                {review.observationPreview.identity?.packaging?.description && <><dt>Embalagem</dt><dd>{review.observationPreview.identity.packaging.description} ({review.observationPreview.identity.packaging.unitCount})</dd></>}
+                {review.observationPreview.availability && <><dt>Disponibilidade</dt><dd>{label(review.observationPreview.availability)}</dd></>}
+                {review.observationPreview.price && <><dt>Preço</dt><dd>{formatPrice(review.observationPreview.price)} · {review.observationPreview.price.paymentCondition}</dd></>}
+                {review.observationPreview.collectedAt && <><dt>Coletado em</dt><dd>{formatDate(review.observationPreview.collectedAt)}</dd></>}
+              </dl>
+            </section>
+          )}
           {review.status === 'pending' && (
             <form className="panel stack" onSubmit={(event) => void submit(event)}>
               <h2>Decisão</h2>
@@ -1084,6 +1103,38 @@ function ReviewDetail({ id, client, expire, navigate }: {
   )
 }
 
+function jobStatusClass(status: string) {
+  if (status === 'processing') return 'status running'
+  if (status === 'failed') return 'status failed'
+  return activeJobStatuses.has(status) ? 'status pending' : 'status success'
+}
+
+// selectParallelOffers picks up to maxCount active offers, spreading across
+// distinct sources first so per-domain rate limits do not serialize workers.
+function selectParallelOffers(offers: OperatorOffer[], maxCount = 6) {
+  const bySource = new Map<string, OperatorOffer[]>()
+  for (const offer of offers) {
+    const list = bySource.get(offer.sourceId) ?? []
+    list.push(offer)
+    bySource.set(offer.sourceId, list)
+  }
+  const selected: OperatorOffer[] = []
+  const queues = Array.from(bySource.values())
+  while (selected.length < maxCount) {
+    let added = false
+    for (const queue of queues) {
+      const next = queue.shift()
+      if (next) {
+        selected.push(next)
+        added = true
+        if (selected.length >= maxCount) break
+      }
+    }
+    if (!added) break
+  }
+  return selected
+}
+
 function Jobs({ search, client, expire, navigate }: {
   search: string
   client: Keycloak
@@ -1098,6 +1149,11 @@ function Jobs({ search, client, expire, navigate }: {
   const [status, setStatus] = useState(params.get('status') ?? '')
   const [operation, setOperation] = useState(params.get('operation') ?? '')
   const [loading, setLoading] = useState(true)
+  const [liveRefresh, setLiveRefresh] = useState(false)
+  const [batchPending, setBatchPending] = useState(false)
+  const [peakConcurrent, setPeakConcurrent] = useState(0)
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null)
+  const [batchMessage, setBatchMessage] = useState('')
   const [notice, setNotice] = useState('')
 
   useEffect(() => {
@@ -1108,6 +1164,9 @@ function Jobs({ search, client, expire, navigate }: {
       if (request.signal.aborted) return
       setItems(page.items)
       setCursor(page.nextCursor ?? null)
+      const running = page.items.filter((job) => job.status === 'processing').length
+      setPeakConcurrent((current) => Math.max(current, running))
+      setLastUpdated(new Date().toISOString())
       setLoading(false)
     }, (error) => {
       if (!request.signal.aborted) {
@@ -1118,15 +1177,142 @@ function Jobs({ search, client, expire, navigate }: {
     return () => request.abort()
   }, [api, domain, status, operation])
 
+  useEffect(() => {
+    if (!liveRefresh) return
+    const request = new AbortController()
+    let inFlight = false
+    const tick = () => {
+      if (inFlight || request.signal.aborted) return
+      inFlight = true
+      void api.jobs(request.signal, { domain, status, operation, limit: 25 }).then((page) => {
+        if (request.signal.aborted) return
+        setItems(page.items)
+        setCursor(page.nextCursor ?? null)
+        const running = page.items.filter((job) => job.status === 'processing').length
+        setPeakConcurrent((current) => Math.max(current, running))
+        setLastUpdated(new Date().toISOString())
+        setNotice('')
+      }, (error) => {
+        if (!request.signal.aborted) {
+          setNotice(explainError(error, 'Não foi possível atualizar as execuções.'))
+        }
+      }).finally(() => {
+        inFlight = false
+      })
+    }
+    const timer = window.setInterval(tick, 1000)
+    return () => {
+      window.clearInterval(timer)
+      request.abort()
+    }
+  }, [api, domain, status, operation, liveRefresh])
+
   function changeFilter(apply: () => void) {
     apply()
     setItems([])
     setCursor(null)
   }
 
+  async function refreshNow() {
+    setNotice('')
+    try {
+      const page = await api.jobs(new AbortController().signal, { domain, status, operation, limit: 25 })
+      setItems(page.items)
+      setCursor(page.nextCursor ?? null)
+      const running = page.items.filter((job) => job.status === 'processing').length
+      setPeakConcurrent((current) => Math.max(current, running))
+      setLastUpdated(new Date().toISOString())
+    } catch (error) {
+      setNotice(explainError(error, 'Não foi possível atualizar as execuções.'))
+    }
+  }
+
+  async function enqueueParallelBatch() {
+    if (batchPending) return
+    setBatchPending(true)
+    setNotice('')
+    setBatchMessage('')
+    try {
+      const signal = new AbortController().signal
+      const offerPage = await api.offers(signal, { status: 'active', limit: 25 })
+      const selected = selectParallelOffers(offerPage.items, 6)
+      if (selected.length === 0) {
+        setNotice('Nenhuma oferta ativa encontrada para enfileirar.')
+        return
+      }
+      const results = await Promise.allSettled(
+        selected.map((offer) => api.enqueue(offer.id, newRequestKey(), signal)),
+      )
+      const queued = results.filter((result) => result.status === 'fulfilled').length
+      const sources = new Set(selected.map((offer) => offer.sourceId)).size
+      setBatchMessage(`${queued} de ${selected.length} coleta(s) enfileirada(s) em ${sources} fonte(s). Atualização ao vivo ativada.`)
+      setLiveRefresh(true)
+      await refreshNow()
+    } catch (error) {
+      setNotice(explainError(error, 'Não foi possível enfileirar o lote de coletas.'))
+    } finally {
+      setBatchPending(false)
+    }
+  }
+
+  const processingCount = items.filter((job) => job.status === 'processing').length
+  const queuedCount = items.filter((job) => job.status === 'pending' || job.status === 'retry_wait').length
+  const completedCount = items.filter((job) => job.status === 'completed').length
+  const failedCount = items.filter((job) => job.status === 'failed').length
+
   return (
-    <div aria-busy={loading}>
+    <div aria-busy={loading || batchPending}>
       {notice && <p className="form-error" role="alert">{notice}</p>}
+      {batchMessage && <p className="form-success" role="status">{batchMessage}</p>}
+      <div className="panel">
+        <div className="jobs-live-header">
+          <div>
+            <h2>Execução paralela dos workers</h2>
+            <p className="muted">
+              Acompanhe tarefas sendo consumidas simultaneamente pelo pool de goroutines do RabbitMQ.
+              {lastUpdated && ` Última atualização: ${formatDate(lastUpdated)}.`}
+            </p>
+          </div>
+          <div className="actions">
+            <button type="button" className="btn" disabled={batchPending} onClick={() => void enqueueParallelBatch()}>
+              {batchPending ? 'Enfileirando…' : 'Disparar coletas em paralelo'}
+            </button>
+            <button
+              type="button"
+              className={liveRefresh ? 'btn' : 'btn ghost'}
+              aria-pressed={liveRefresh}
+              onClick={() => setLiveRefresh((value) => !value)}
+            >
+              {liveRefresh ? 'Pausar ao vivo (1s)' : 'Atualizar ao vivo (1s)'}
+            </button>
+            <button type="button" className="btn ghost" onClick={() => void refreshNow()}>
+              Atualizar agora
+            </button>
+          </div>
+        </div>
+        <ul className="dashboard-grid">
+          <li className={`panel dashboard-card${processingCount > 0 ? ' dashboard-card-active' : ''}`}>
+            <span className="dashboard-count">{processingCount}</span>
+            <span>Em andamento agora</span>
+          </li>
+          <li className="panel dashboard-card">
+            <span className="dashboard-count">{peakConcurrent}</span>
+            <span>Pico simultâneo</span>
+          </li>
+          <li className="panel dashboard-card">
+            <span className="dashboard-count">{queuedCount}</span>
+            <span>Na fila</span>
+          </li>
+          <li className="panel dashboard-card">
+            <span className="dashboard-count">{completedCount}</span>
+            <span>Concluídas (página)</span>
+          </li>
+          <li className="panel dashboard-card">
+            <span className="dashboard-count">{failedCount}</span>
+            <span>Falharam (página)</span>
+          </li>
+        </ul>
+      </div>
       <div className="panel stack">
         <label className="field" htmlFor="job-filter-operation">
           Operação
@@ -1161,7 +1347,9 @@ function Jobs({ search, client, expire, navigate }: {
             <li key={job.id}>
               <a className="linkish" href={`${operationsPath}/jobs/${job.id}`} onClick={navigate}>{job.id.slice(0, 8)}…</a>
               <span className="muted">{label(job.operation)}</span>
-              <span className={activeJobStatuses.has(job.status) ? 'status pending' : 'status success'}>{label(job.status)}</span>
+              {job.sourceId && <span className="muted">{job.sourceId}</span>}
+              <span className={jobStatusClass(job.status)}>{label(job.status)}</span>
+              {job.attemptCount > 0 && <span className="muted">Tentativa {job.attemptCount}</span>}
               {job.outcome && <span className="muted">{label(job.outcome)}</span>}
               {job.listedAt && <time dateTime={job.listedAt}>{formatDate(job.listedAt)}</time>}
             </li>

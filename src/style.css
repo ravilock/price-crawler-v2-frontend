@@ -219,6 +219,9 @@ a.pill:hover {
   align-items: flex-start;
 }
 .dashboard-count { font-size: 32px; font-weight: 800; letter-spacing: -0.03em; color: #3a1468; }
+.dashboard-card-active { border: 2px solid #7c3aed; background: #faf5ff; }
+.jobs-live-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.jobs-live-header .actions { margin-top: 0; }
 .linkish, .back { color: #c2186a; font-weight: 800; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
 
@@ -243,9 +246,16 @@ a.pill:hover {
 .subnav a[aria-current="page"] { background: #3a1468; color: #fff; }
 .public-main { min-height: calc(100vh - 52px); background: #f5f3f8; padding: 28px 32px 48px; }
 a.pill { display: inline-flex; align-items: center; text-decoration: none; }
-.status { display: inline-flex; border-radius: 999px; padding: 4px 8px; font-size: 12px; font-weight: 800; }
+.status { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 8px; font-size: 12px; font-weight: 800; }
 .status.success { background: #e5f8ec; color: #0f6b32; }
 .status.pending { background: #f3f1f6; color: #6e6580; }
+.status.running { background: #efe6ff; color: #5b21b6; }
+.status.running::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: #7c3aed; animation: pulse-dot 1.2s ease-in-out infinite; }
+.status.failed { background: #fdecec; color: #b42318; }
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.75); }
+}
 
 .catalog-toolbar {
   display: flex;
