@@ -236,6 +236,9 @@ a.pill:hover {
 }
 .monitoring-list li:first-child { border-top: 0; }
 .monitoring-list a { font-weight: 800; text-decoration: none; }
+.review-context { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; }
+.review-context p { margin: 4px 0; }
+.facts dd { min-width: 0; overflow-wrap: anywhere; }
 .product-image { display: block; width: 100%; max-width: 320px; max-height: 320px; object-fit: contain; margin: 16px 0 0; border-radius: 16px; background: #fff; border: 1px solid #f0edf5; }
 .monitorings dl, .facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; }
 .monitorings dd, .facts dd { margin: 0; }

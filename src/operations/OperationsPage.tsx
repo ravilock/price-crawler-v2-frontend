@@ -49,6 +49,19 @@ function label(value: string) {
   return statusLabel[value] ?? value
 }
 
+function OfferURL({ url }: { url?: string }) {
+  if (!url) return <>indisponível</>
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return <a href={url} target="_blank" rel="noopener noreferrer">{url}</a>
+    }
+  } catch {
+    // Display invalid saved URLs as text.
+  }
+  return <>{url}</>
+}
+
 export function OperationsPage({ pathname, search, client, expire, navigate, goTo }: {
   pathname: string
   search: string
@@ -899,6 +912,12 @@ function Reviews({ search, client, expire, navigate }: {
               <a href={`${operationsPath}/reviews/${review.id}`} onClick={navigate}>{label(review.kind)}</a>
               <span className="status pending">{label(review.status)}</span>
               <span className="muted">{review.reason}</span>
+              <div className="review-context">
+                <p>{review.observedTitle || 'Título observado indisponível'}</p>
+                <p>Loja: {review.storeName || 'indisponível'}</p>
+                <p>URL da oferta: <OfferURL url={review.offerUrl} /></p>
+                <p>Coletado em: {review.collectedAt ? formatDate(review.collectedAt) : 'indisponível'}</p>
+              </div>
             </li>
           ))}
         </ul>
@@ -990,7 +1009,7 @@ function ReviewDetail({ id, client, expire, navigate }: {
     setPending(true)
     setNotice('')
     try {
-      setReview(await api.decide(id, {
+      const result = await api.decide(id, {
         decision,
         reason: reason.trim(),
         ...(identity ? {
@@ -1001,7 +1020,8 @@ function ReviewDetail({ id, client, expire, navigate }: {
           observedVariant: { description: variant.trim() },
           observedPackaging: { description: packaging.trim(), unitCount },
         } : {}),
-      }, new AbortController().signal))
+      }, new AbortController().signal)
+      setReview((current) => current ? { ...current, ...result } : result)
     } catch (error) {
       setNotice(explainError(error, 'Não foi possível registrar a decisão.'))
     } finally {
@@ -1024,6 +1044,8 @@ function ReviewDetail({ id, client, expire, navigate }: {
               <dt>Situação</dt><dd>{label(review.status)}</dd>
               <dt>Motivo</dt><dd>{review.reason}</dd>
               <dt>Oferta</dt><dd><a className="linkish" href={`${operationsPath}/offers/${review.offerId}`} onClick={navigate}>{review.offerId}</a></dd>
+              <dt>Loja</dt><dd>{review.storeName || 'indisponível'}</dd>
+              <dt>URL da oferta</dt><dd><OfferURL url={review.offerUrl} /></dd>
               {review.productId && <><dt>Produto</dt><dd>{review.productId}</dd></>}
               {review.observationId && <><dt>Observação</dt><dd>{review.observationId}</dd></>}
               {review.collectedAt && <><dt>Coletado em</dt><dd>{formatDate(review.collectedAt)}</dd></>}

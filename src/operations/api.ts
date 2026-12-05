@@ -75,6 +75,9 @@ export type Review = {
   id: string
   kind: string
   offerId: string
+  offerUrl?: string
+  storeName?: string
+  observedTitle?: string
   status: string
   reason: string
   productId?: string
